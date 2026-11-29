@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.30
+
+### Changed
+
+- Keep the API off loopback (ERGO-SEC-001)
+
 ## 0.0.29
 
 ### Changed
