@@ -156,7 +156,18 @@ jobs:
           docker run -d --name ergo -e ERGO_HA_TOKEN=none -e SUPERVISOR_TOKEN=none ergo-addon:amd64
           for i in $(seq 1 20); do
             if docker exec ergo wget -qO- http://127.0.0.1:8099/health | grep -q ok; then
-              echo "health ok"; docker exec ergo wget -qO- http://127.0.0.1:8099/ | grep -q '<div id="root">' && echo "ui ok" && exit 0
+              echo "health ok"
+              docker exec ergo wget -qO- http://127.0.0.1:8099/ | grep -q '<div id="root">' || { echo "ui failed"; docker logs ergo; exit 1; }
+              echo "ui ok"
+              # The API is Ingress-only: loopback (where workflow HTTP steps
+              # run) is refused by nginx, and no TCP port serves it directly.
+              if docker exec ergo wget -qO- http://127.0.0.1:8099/api/workflows; then
+                echo "::error::the API answered on loopback"; exit 1
+              fi
+              if docker exec ergo wget -qO- http://127.0.0.1:8100/health; then
+                echo "::error::the backend listens on TCP 8100"; exit 1
+              fi
+              echo "api not reachable from loopback ok"; exit 0
             fi
             sleep 1
           done
