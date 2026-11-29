@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.31
+
+### Changed
+
+- Bump the cargo-minor-patch group across 1 directory with 7 updates
+
 ## 0.0.30
 
 ### Changed
