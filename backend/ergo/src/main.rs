@@ -233,15 +233,82 @@ async fn serve(cfg: Config) -> Result<()> {
     // /health and /ready here and enforces Ingress-only access.
     let app = api::router(state).layer(TraceLayer::new_for_http());
 
-    let listener = TcpListener::bind(cfg.bind)
-        .await
-        .with_context(|| format!("binding {}", cfg.bind))?;
-    info!(addr = %cfg.bind, "listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    match &cfg.socket {
+        // The add-on: a Unix socket only nginx talks to. The API has no login
+        // of its own, so it must not sit on a TCP port that workflow HTTP
+        // steps (or a redirect they follow) could reach.
+        #[cfg(unix)]
+        Some(path) => {
+            let listener = bind_socket(path)?;
+            info!(socket = %path.display(), "listening");
+            let served = axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown())
+                .await;
+            let _ = std::fs::remove_file(path);
+            served?;
+        }
+        #[cfg(not(unix))]
+        Some(_) => anyhow::bail!("--socket needs a Unix system"),
+        None => {
+            let listener = TcpListener::bind(cfg.bind)
+                .await
+                .with_context(|| format!("binding {}", cfg.bind))?;
+            info!(addr = %cfg.bind, "listening");
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown())
+                .await?;
+        }
+    }
     info!("stopped");
     Ok(())
+}
+
+/// Binds the API's Unix socket, replacing one left by an earlier run.
+/// nginx's workers run as their own user, so the socket is open to every
+/// process in the container; what keeps workflow steps out is that it is not
+/// a TCP port.
+#[cfg(unix)]
+fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
+    }
+    let listener = tokio::net::UnixListener::bind(path)
+        .with_context(|| format!("binding {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))
+        .with_context(|| format!("setting permissions on {}", path.display()))?;
+    Ok(listener)
+}
+
+#[cfg(all(test, unix))]
+mod socket_tests {
+    use super::bind_socket;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    #[tokio::test]
+    async fn binds_the_socket_and_replaces_a_stale_one() {
+        let dir = std::env::temp_dir().join(format!("ergo-sock-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("run").join("api.sock");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Left behind by a run that didn't shut down cleanly.
+        std::fs::write(&path, b"stale").unwrap();
+
+        let listener = bind_socket(&path).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        assert!(meta.file_type().is_socket());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o666);
+
+        // And it serves: a client gets through to the listener.
+        let accept = tokio::spawn(async move { listener.accept().await.map(|_| ()) });
+        tokio::net::UnixStream::connect(&path).await.unwrap();
+        accept.await.unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 async fn shutdown() {

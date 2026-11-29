@@ -41,6 +41,12 @@ pub struct Cli {
     #[arg(long, env = "ERGO_BIND")]
     pub bind: Option<SocketAddr>,
 
+    /// Listen on this Unix socket instead of `bind`. The add-on sets it, so
+    /// nothing in the container can reach the API over TCP (workflow Web
+    /// request and Download steps included): only nginx, from Ingress.
+    #[arg(long, env = "ERGO_SOCKET")]
+    pub socket: Option<PathBuf>,
+
     /// Log filter, e.g. info or ergo=debug.
     #[arg(long, env = "ERGO_LOG")]
     pub log: Option<String>,
@@ -116,6 +122,7 @@ pub struct Config {
     pub supervisor_token: Option<String>,
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
+    pub socket: Option<PathBuf>,
     pub log: String,
     pub tz: Option<String>,
     pub max_concurrent_runs: usize,
@@ -157,6 +164,7 @@ impl Config {
             bind: cli
                 .bind
                 .unwrap_or_else(|| "127.0.0.1:8100".parse().unwrap()),
+            socket: cli.socket.clone(),
             log: cli
                 .log
                 .clone()

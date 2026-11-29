@@ -13,6 +13,9 @@ COPY ergo-icons.js /usr/share/ergo/ergo-icons.js
 COPY bin/ergo-${BUILD_ARCH} /usr/bin/ergo
 
 ENV ERGO_DATA_DIR=/data
+# The API listens on a Unix socket that only nginx uses, never on a TCP port
+# that workflow HTTP steps could reach.
+ENV ERGO_SOCKET=/run/ergo/api.sock
 
 # Liveness goes through nginx to the backend, so a dead nginx or a dead
 # backend both mark the container unhealthy and get the add-on restarted.
