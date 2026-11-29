@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::model::DEFAULT_PORT;
+use crate::redact::Redaction;
 
 /// How the engine and the editor treat a node type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -303,6 +304,13 @@ pub trait NodeExecutor: Send + Sync {
         None
     }
 
+    /// Removes this node type's secrets (passwords, tokens) from `config`,
+    /// before it is stored in run history, exported or shown on the Database
+    /// page. True when something was removed. Most node types hold none.
+    fn redact(&self, _config: &mut Value, _how: Redaction) -> bool {
+        false
+    }
+
     /// Runs the node on `input` (the previous step's output). `config` has
     /// its templates already rendered.
     async fn run(
@@ -344,6 +352,26 @@ impl Registry {
 
     pub fn get(&self, node_type: &str) -> Option<&Arc<dyn NodeExecutor>> {
         self.nodes.get(node_type)
+    }
+
+    /// Removes the secrets of a `node_type` step from its `config`; true
+    /// when something was removed. Unknown types are left alone.
+    pub fn redact_config(&self, node_type: &str, config: &mut Value, how: Redaction) -> bool {
+        self.get(node_type)
+            .is_some_and(|exec| exec.redact(config, how))
+    }
+
+    /// Removes the secrets of every step in `graph`; returns the ids of the
+    /// steps that had some.
+    pub fn redact_graph(&self, graph: &mut crate::Graph, how: Redaction) -> Vec<String> {
+        graph
+            .nodes
+            .iter_mut()
+            .filter_map(|n| {
+                self.redact_config(&n.kind, &mut n.config, how)
+                    .then(|| n.id.clone())
+            })
+            .collect()
     }
 
     pub fn kind_of(&self, node_type: &str) -> Option<NodeKind> {

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::model::Graph;
 use crate::node::{ErrorKind, NodeError, NodeKind, Registry, RunCtx};
+use crate::redact::Redaction;
 use crate::template::render_config_except;
 use crate::validate::step_problems;
 
@@ -317,7 +318,13 @@ impl Engine {
                 node_type: node.kind.clone(),
                 port: None,
                 input: cap_for_storage(branch.input.clone()),
-                config: cap_for_storage(config.unwrap_or(Value::Null)),
+                // Secrets are masked before the size cap, which could
+                // otherwise keep them in its text preview.
+                config: cap_for_storage({
+                    let mut cfg = config.unwrap_or(Value::Null);
+                    exec.redact(&mut cfg, Redaction::Mask);
+                    cfg
+                }),
                 output: Value::Null,
                 error: None,
                 attempts: vec![Attempt {

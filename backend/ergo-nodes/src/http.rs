@@ -14,8 +14,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use ergo_core::redact::{
+    redact_json_keys, redact_pairs, redact_url, redact_url_value, redact_value,
+};
 use ergo_core::{
-    ErrorKind, Field, FieldType, NodeError, NodeExecutor, NodeKind, NodeOutput, NodeSchema, RunCtx,
+    ErrorKind, Field, FieldType, NodeError, NodeExecutor, NodeKind, NodeOutput, NodeSchema,
+    Redaction, RunCtx,
 };
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
@@ -73,7 +77,7 @@ impl Clients {
         let raw_url = cfg["url"].as_str().unwrap_or_default().trim();
         let mut url = url::Url::parse(raw_url).map_err(|e| {
             NodeError::new(ErrorKind::Config, format!("URL is not valid: {e}"))
-                .details(json!({ "url": raw_url }))
+                .details(json!({ "url": shown(raw_url) }))
         })?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(NodeError::new(
@@ -124,13 +128,54 @@ impl Clients {
     }
 }
 
+/// A URL as it may appear in logs and error details: a password in it, and
+/// secret-looking query values, are masked.
+fn shown(url: &str) -> String {
+    redact_url(url, Redaction::Mask).unwrap_or_else(|| url.to_string())
+}
+
+/// The secret settings both HTTP steps share: the authentication values,
+/// secret-looking headers, query parameters and form fields, a password or
+/// key in the URL, and secret-looking keys in a JSON body.
+fn redact_http(cfg: &mut Value, how: Redaction) -> bool {
+    let mut changed = false;
+    if let Some(auth) = cfg.get_mut("auth") {
+        for key in ["token", "password", "value"] {
+            if let Some(v) = auth.get_mut(key) {
+                changed |= redact_value(v, how);
+            }
+        }
+    }
+    for key in ["headers", "query", "form"] {
+        if let Some(list) = cfg.get_mut(key) {
+            changed |= redact_pairs(list, how);
+        }
+    }
+    if let Some(url) = cfg.get_mut("url") {
+        changed |= redact_url_value(url, how);
+    }
+    // Only a body that parses (a rendered one, or a draft without
+    // templates) can be checked; it is rewritten only if a key was secret.
+    if cfg["body_type"].as_str() == Some("json")
+        && let Some(mut body) = cfg["body"]
+            .as_str()
+            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+        && redact_json_keys(&mut body, how)
+    {
+        cfg["body"] = Value::String(body.to_string());
+        changed = true;
+    }
+    changed
+}
+
 fn send_error(e: reqwest::Error, url: &url::Url) -> NodeError {
     let kind = if e.is_timeout() {
         ErrorKind::Timeout
     } else {
         ErrorKind::Network
     };
-    NodeError::new(kind, e.to_string()).details(json!({ "url": url.as_str() }))
+    // reqwest's message repeats the URL; the details carry a masked copy.
+    NodeError::new(kind, e.without_url().to_string()).details(json!({ "url": shown(url.as_str()) }))
 }
 
 fn stream_error(e: reqwest::Error) -> NodeError {
@@ -139,7 +184,7 @@ fn stream_error(e: reqwest::Error) -> NodeError {
     } else {
         ErrorKind::Network
     };
-    NodeError::new(kind, format!("download interrupted: {e}"))
+    NodeError::new(kind, format!("download interrupted: {}", e.without_url()))
 }
 
 fn too_large(url: &str, max: usize) -> NodeError {
@@ -147,7 +192,7 @@ fn too_large(url: &str, max: usize) -> NodeError {
         ErrorKind::Other,
         format!("response is larger than the {} MB limit", max / 1024 / 1024),
     )
-    .details(json!({ "url": url, "limit_bytes": max }))
+    .details(json!({ "url": shown(url), "limit_bytes": max }))
 }
 
 /// `[{ key, value }]` lists from the editor.
@@ -260,6 +305,10 @@ impl NodeExecutor for HttpDownload {
         validate_url(config)
     }
 
+    fn redact(&self, config: &mut Value, how: Redaction) -> bool {
+        redact_http(config, how)
+    }
+
     async fn run(&self, cfg: &Value, _: &Value, ctx: &RunCtx<'_>) -> Result<NodeOutput, NodeError> {
         let (req, url) = self.clients.prepare(cfg, reqwest::Method::GET)?;
         let max = cfg["max_mb"]
@@ -272,9 +321,10 @@ impl NodeExecutor for HttpDownload {
         let resp = req.send().await.map_err(|e| send_error(e, &url))?;
         let status = resp.status();
         if resp.url() != &url {
-            ctx.log(format!("redirected to {}", resp.url()));
+            ctx.log(format!("redirected to {}", shown(resp.url().as_str())));
         }
-        let final_url = resp.url().to_string();
+        // Shown in logs, errors and the output, so masked like the config.
+        let final_url = shown(resp.url().as_str());
         let (content_type, headers) = response_headers(&resp);
 
         let mut stream = resp.bytes_stream();
@@ -434,6 +484,10 @@ impl NodeExecutor for HttpRequest {
             })))
     }
 
+    fn redact(&self, config: &mut Value, how: Redaction) -> bool {
+        redact_http(config, how)
+    }
+
     fn validate(&self, config: &Value) -> Vec<String> {
         let mut problems = validate_url(config);
         let method = config["method"].as_str().unwrap_or("GET");
@@ -495,9 +549,10 @@ impl NodeExecutor for HttpRequest {
         let resp = req.send().await.map_err(|e| send_error(e, &url))?;
         let status = resp.status();
         if resp.url() != &url {
-            ctx.log(format!("redirected to {}", resp.url()));
+            ctx.log(format!("redirected to {}", shown(resp.url().as_str())));
         }
-        let final_url = resp.url().to_string();
+        // Shown in logs, errors and the output, so masked like the config.
+        let final_url = shown(resp.url().as_str());
         let (content_type, headers) = response_headers(&resp);
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();

@@ -245,7 +245,8 @@ export interface ExportFile {
   version: number
   exported_at: string
   ergo_version: string
-  workflows: { name: string; draft: Graph }[]
+  /** `secrets_removed`: steps whose passwords or tokens were left out. */
+  workflows: { name: string; draft: Graph; secrets_removed?: string[] }[]
 }
 
 export class ApiError extends Error {
@@ -287,10 +288,16 @@ export const api = {
     call<WorkflowResponse>('POST', `api/workflows/${id}/${enabled ? 'enable' : 'disable'}`),
   run: (id: string, opts: { draft?: boolean; node?: string } = {}) =>
     call<StartOutcome>('POST', `api/workflows/${id}/run`, opts),
-  exportWorkflows: (ids?: string[]) =>
-    call<ExportFile>('GET', `api/export${ids ? `?ids=${ids.map(encodeURIComponent).join(',')}` : ''}`),
+  exportWorkflows: (ids?: string[], includeSecrets = false) => {
+    const q = new URLSearchParams()
+    if (ids) q.set('ids', ids.join(','))
+    if (includeSecrets) q.set('include_secrets', 'true')
+    const query = q.toString()
+    return call<ExportFile>('GET', `api/export${query ? `?${query}` : ''}`)
+  },
+  /** `missing_secrets`: steps whose passwords or tokens were left out of the file. */
   importWorkflows: (file: unknown) =>
-    call<{ created: { id: string; name: string }[] }>('POST', 'api/import', file),
+    call<{ created: { id: string; name: string; missing_secrets: number }[] }>('POST', 'api/import', file),
   runs: (workflowId?: string, limit = 50) =>
     call<Run[]>('GET', `api/runs?limit=${limit}${workflowId ? `&workflow=${workflowId}` : ''}`),
   runDetail: (id: string) => call<RunDetail>('GET', `api/runs/${id}`),

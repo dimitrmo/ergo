@@ -6,6 +6,7 @@
 pub mod engine;
 pub mod model;
 pub mod node;
+pub mod redact;
 pub mod template;
 pub mod validate;
 
@@ -15,6 +16,7 @@ pub use node::{
     ErrorKind, Field, FieldType, NodeError, NodeExecutor, NodeKind, NodeOutput, NodeSchema,
     Registry, RunCtx,
 };
+pub use redact::{MASK, Redaction};
 pub use validate::{Issue, Severity, blocks_test_run, has_errors, step_problems, validate};
 
 #[cfg(test)]

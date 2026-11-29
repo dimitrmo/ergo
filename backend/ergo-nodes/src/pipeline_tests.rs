@@ -693,3 +693,104 @@ async fn request_errors_and_status_handling() {
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Network);
 }
+
+/// A step's token reaches the server, but run history keeps only `****`:
+/// the auth token, a secret header and query value, and a JSON body key.
+#[tokio::test]
+async fn run_history_masks_secrets_the_server_still_gets() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/hook"))
+        .and(query_param("api_key", "k-123"))
+        .and(header("authorization", "Bearer t-456"))
+        .and(header("x-api-key", "h-789"))
+        .and(body_json(json!({ "title": "hi", "password": "p-000" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let graph: Graph = serde_json::from_value(json!({
+        "nodes": [
+            { "id": "t", "type": "trigger.manual" },
+            { "id": "req", "type": "http.request", "config": {
+                "method": "POST",
+                "url": format!("{}/hook?api_key=k-123", server.uri()),
+                "headers": [{ "key": "X-Api-Key", "value": "h-789" }, { "key": "Accept", "value": "application/json" }],
+                "auth": { "type": "bearer", "token": "t-456" },
+                "body_type": "json",
+                "body": "{ \"title\": \"hi\", \"password\": \"p-000\" }"
+            } }
+        ],
+        "edges": [{ "from": "t", "to": "req" }]
+    }))
+    .unwrap();
+
+    let sink = Arc::new(Sink::default());
+    let engine = Engine::new(
+        Arc::new(registry(
+            Some(Arc::new(NoMqtt)),
+            Arc::new(RecordingHa::default()),
+            no_push(),
+        )),
+        sink.clone(),
+        4,
+        Duration::from_secs(10),
+    );
+    run_to_end(&engine, &sink, graph, json!({ "kind": "manual" })).await;
+    let done = sink.done.lock().unwrap().clone().unwrap();
+    assert_eq!(done.0, RunStatus::Success, "{:?}", done.1);
+
+    let nodes = sink.nodes.lock().unwrap();
+    let req = nodes.iter().find(|n| n.node_id == "req").unwrap();
+    let stored = serde_json::to_string(&req.config).unwrap()
+        + &serde_json::to_string(&req.output).unwrap()
+        + &req.logs.join("\n");
+    for secret in ["k-123", "t-456", "h-789", "p-000"] {
+        assert!(!stored.contains(secret), "{secret} was stored: {stored}");
+    }
+    assert_eq!(req.config["auth"]["token"], ergo_core::MASK);
+    assert_eq!(req.config["headers"][1]["value"], "application/json");
+    assert!(
+        req.config["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/hook?api_key=****")
+    );
+    assert_eq!(req.output["json"]["ok"], true);
+}
+
+/// Exports blank literal secrets but keep template references, and say
+/// which steps lost something.
+#[test]
+fn graphs_blank_literal_secrets_but_keep_templates() {
+    let reg = registry(
+        Some(Arc::new(NoMqtt)),
+        Arc::new(RecordingHa::default()),
+        no_push(),
+    );
+    let mut graph: Graph = serde_json::from_value(json!({
+        "nodes": [
+            { "id": "t", "type": "trigger.manual" },
+            { "id": "a", "type": "http.download", "config": {
+                "url": "https://x.io/feed", "auth": { "type": "basic", "username": "me", "password": "hunter2" } } },
+            { "id": "b", "type": "http.request", "config": {
+                "url": "https://x.io/{{ input.path }}",
+                "auth": { "type": "bearer", "token": "{{ steps.login.output.json.token }}" } } },
+            { "id": "c", "type": "text.compose", "config": { "template": "password: hunter2" } }
+        ]
+    }))
+    .unwrap();
+    let removed = reg.redact_graph(&mut graph, ergo_core::Redaction::Blank);
+    assert_eq!(removed, vec!["a".to_string()]);
+    assert_eq!(graph.nodes[1].config["auth"]["password"], "");
+    assert_eq!(graph.nodes[1].config["auth"]["username"], "me");
+    assert_eq!(
+        graph.nodes[2].config["url"],
+        "https://x.io/{{ input.path }}"
+    );
+    assert_eq!(
+        graph.nodes[2].config["auth"]["token"],
+        "{{ steps.login.output.json.token }}"
+    );
+}
