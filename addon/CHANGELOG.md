@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.35
+
+### Changed
+
+- Share one temp budget across downloads and keep disk free (ERGO-REL-001)
+
 ## 0.0.34
 
 ### Changed
