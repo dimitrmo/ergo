@@ -1,11 +1,10 @@
 # The binary and UI are built outside (make addon), so the image build on the
 # Pi only copies files and takes seconds.
-FROM alpine:3.24
+# The official nginx image (mainline) on Alpine; rootfs replaces its
+# conf.d/default.conf with ergo's server.
+FROM nginx:1.31-alpine
 
 ARG BUILD_ARCH=amd64
-
-RUN apk add --no-cache nginx \
-    && rm -f /etc/nginx/http.d/default.conf
 
 COPY rootfs /
 COPY ui /usr/share/ergo/ui
@@ -22,4 +21,8 @@ ENV ERGO_SOCKET=/run/ergo/api.sock
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD wget -qO- http://127.0.0.1:8099/health || exit 1
 
+# The base image stops nginx with SIGQUIT and starts through its own
+# entrypoint; ergo is the main process here and shuts down cleanly on SIGTERM.
+STOPSIGNAL SIGTERM
+ENTRYPOINT []
 CMD ["/usr/bin/run.sh"]

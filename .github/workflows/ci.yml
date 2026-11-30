@@ -167,7 +167,16 @@ jobs:
               if docker exec ergo wget -qO- http://127.0.0.1:8100/health; then
                 echo "::error::the backend listens on TCP 8100"; exit 1
               fi
-              echo "api not reachable from loopback ok"; exit 0
+              echo "api not reachable from loopback ok"
+              # Security headers on the UI and on API answers; no version banner.
+              for path in / /health; do
+                headers=$(docker exec ergo wget -qS -O /dev/null "http://127.0.0.1:8099$path" 2>&1)
+                for h in "Content-Security-Policy: default-src 'self'" "X-Content-Type-Options: nosniff" "X-Frame-Options: SAMEORIGIN" "Referrer-Policy: same-origin"; do
+                  grep -qF "$h" <<< "$headers" || { echo "::error::$path is missing $h"; echo "$headers"; exit 1; }
+                done
+                if grep -qi '^ *Server: nginx/' <<< "$headers"; then echo "::error::$path shows the nginx version"; exit 1; fi
+              done
+              echo "security headers ok"; exit 0
             fi
             sleep 1
           done
