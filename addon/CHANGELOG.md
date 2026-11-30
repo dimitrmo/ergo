@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.37
+
+### Changed
+
+- Refuse cross-site API calls that change things (ERGO-SEC-004)
+
 ## 0.0.36
 
 ### Changed
