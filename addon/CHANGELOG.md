@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.41
+
+### Changed
+
+- Replace an unusable web push key instead of crashing at start
+
 ## 0.0.40
 
 ### Changed
