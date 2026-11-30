@@ -130,8 +130,9 @@ pub struct Engine {
     running: Mutex<HashSet<String>>,
     slots: Arc<Semaphore>,
     node_timeout: Duration,
-    /// Where nodes put large temporary files; a run's files go when it ends.
-    temp_dir: Option<std::path::PathBuf>,
+    /// Where nodes put large temporary files, with a shared size budget; a
+    /// run's files go when it ends.
+    temp: Option<crate::TempSpace>,
 }
 
 impl Engine {
@@ -147,35 +148,37 @@ impl Engine {
             running: Mutex::new(HashSet::new()),
             slots: Arc::new(Semaphore::new(max_concurrent_runs)),
             node_timeout,
-            temp_dir: None,
+            temp: None,
         })
     }
 
-    /// Gives nodes a folder for large temporary files. Files are named
-    /// `<run id>-…` and deleted when their run ends.
-    pub fn with_temp_dir(self: Arc<Self>, dir: std::path::PathBuf) -> Arc<Self> {
-        let _ = std::fs::create_dir_all(&dir);
+    /// Gives nodes a folder for large temporary files, with a budget shared by
+    /// all runs. Files are named `<run id>-…` and deleted when their run ends.
+    pub fn with_temp_space(self: Arc<Self>, space: crate::TempSpace) -> Arc<Self> {
+        let dir = space.dir();
+        let _ = std::fs::create_dir_all(dir);
         // Anything left from before a restart is stale.
-        if let Ok(entries) = std::fs::read_dir(&dir) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
             for e in entries.flatten() {
                 let _ = std::fs::remove_file(e.path());
             }
         }
         let mut engine = Arc::try_unwrap(self)
-            .unwrap_or_else(|_| panic!("with_temp_dir before sharing the engine"));
-        engine.temp_dir = Some(dir);
+            .unwrap_or_else(|_| panic!("with_temp_space before sharing the engine"));
+        engine.temp = Some(space);
         Arc::new(engine)
     }
 
     fn cleanup_temp(&self, run_id: &str) {
-        let Some(dir) = &self.temp_dir else { return };
-        if let Ok(entries) = std::fs::read_dir(dir) {
+        let Some(temp) = &self.temp else { return };
+        if let Ok(entries) = std::fs::read_dir(temp.dir()) {
             for e in entries.flatten() {
                 if e.file_name().to_string_lossy().starts_with(run_id) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
         }
+        temp.release(run_id);
     }
 
     pub fn registry(&self) -> &Registry {
@@ -292,9 +295,12 @@ impl Engine {
                 render_config_except(&node.config, &template_ctx, &raw)
                     .map_err(|e| NodeError::new(ErrorKind::Template, e))
             };
-            let ctx = RunCtx::new(&req.trigger, &steps)
-                .with_run(&run.id, self.temp_dir.as_deref())
+            let mut ctx = RunCtx::new(&req.trigger, &steps)
+                .with_run(&run.id, None)
                 .with_workflow(&run.workflow_id);
+            if let Some(temp) = &self.temp {
+                ctx = ctx.with_temp_space(temp);
+            }
             let result = match &config {
                 Ok(cfg) => {
                     let limit = exec.time_limit(cfg).unwrap_or(self.node_timeout);

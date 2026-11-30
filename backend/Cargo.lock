@@ -863,6 +863,7 @@ version = "0.0.32"
 dependencies = [
  "async-trait",
  "chrono",
+ "libc",
  "minijinja",
  "serde",
  "serde_json",

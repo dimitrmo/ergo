@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use ergo_core::{Engine, Graph, has_errors, validate};
+use ergo_core::{Engine, Graph, TempSpace, has_errors, validate};
 use ergo_nodes::{PushStore, PushSubscription, WebPush};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
@@ -24,6 +24,9 @@ use crate::mqtt::{Broker, Mqtt};
 use crate::triggers::Triggers;
 
 const NODE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Free space downloads leave on the data disk, for SQLite and HA backups.
+const TEMP_KEEP_FREE: u64 = 256 * 1024 * 1024;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -202,9 +205,15 @@ async fn serve(cfg: Config) -> Result<()> {
         ha.clone(),
         push.clone(),
     ));
-    // Large downloads go to <data>/tmp; each run's files are deleted when it ends.
+    // Large downloads go to <data>/tmp; each run's files are deleted when it
+    // ends. All runs share temp_space_mb, and the disk keeps TEMP_KEEP_FREE.
+    let temp = TempSpace::new(
+        cfg.data_dir.join("tmp"),
+        cfg.temp_space_mb * 1024 * 1024,
+        TEMP_KEEP_FREE,
+    );
     let engine = Engine::new(registry, db.clone(), cfg.max_concurrent_runs, NODE_TIMEOUT)
-        .with_temp_dir(cfg.data_dir.join("tmp"));
+        .with_temp_space(temp);
 
     let triggers = Triggers::new(db.clone(), engine.clone(), ha.clone(), mqtt.clone());
     triggers.reload()?;

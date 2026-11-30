@@ -17,6 +17,12 @@ configuration:
   max_concurrent_runs:
     name: Concurrent runs
     description: Runs beyond this limit are skipped (and logged) until a slot frees up.
+  temp_space_mb:
+    name: Download space (MB)
+    description: >-
+      Room for large downloads, shared by all runs in progress. A download
+      that would pass it fails with "temp space is full". ergo also keeps
+      256 MB of the disk free.
   sidebar_icon:
     name: Install sidebar icon
     description: >-

@@ -241,6 +241,9 @@ pub struct RunCtx<'a> {
     pub workflow_id: &'a str,
     /// Where nodes may put large temporary files (deleted when the run ends).
     pub temp_dir: Option<&'a std::path::Path>,
+    /// The shared budget for files in `temp_dir`; reserve bytes before
+    /// writing them. None means no budget (tests, the `check` command).
+    pub temp_space: Option<&'a crate::TempSpace>,
     logs: std::sync::Mutex<Vec<String>>,
 }
 
@@ -252,6 +255,7 @@ impl<'a> RunCtx<'a> {
             run_id: "",
             workflow_id: "",
             temp_dir: None,
+            temp_space: None,
             logs: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -259,6 +263,13 @@ impl<'a> RunCtx<'a> {
     pub fn with_run(mut self, run_id: &'a str, temp_dir: Option<&'a std::path::Path>) -> Self {
         self.run_id = run_id;
         self.temp_dir = temp_dir;
+        self
+    }
+
+    /// Gives the step the temp folder and its shared budget.
+    pub fn with_temp_space(mut self, space: &'a crate::TempSpace) -> Self {
+        self.temp_dir = Some(space.dir());
+        self.temp_space = Some(space);
         self
     }
 
