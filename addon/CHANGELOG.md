@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.34
+
+### Changed
+
+- Update useDebounced's ref in an effect, not during render
+- Bump the npm-minor-patch group across 1 directory with 5 updates
+
 ## 0.0.33
 
 ### Changed
