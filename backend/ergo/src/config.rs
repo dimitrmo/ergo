@@ -78,7 +78,12 @@ pub enum Cmd {
     /// Validate a workflow graph JSON file.
     Check { file: PathBuf },
     /// Print every workflow as an export file (the UI's Import reads it).
-    Export,
+    /// Passwords and tokens are left out unless asked for.
+    Export {
+        /// Keep the steps' passwords, tokens and API keys in the file.
+        #[arg(long)]
+        include_secrets: bool,
+    },
 }
 
 /// Options the user sets in the HA add-on UI.

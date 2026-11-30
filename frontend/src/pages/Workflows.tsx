@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ago, api, downloadExport, type Workflow } from '../api.ts'
+import { ago, api, type Workflow } from '../api.ts'
 import { Icon } from '../components/Icon.tsx'
 import { Confirm } from '../components/Confirm.tsx'
+import { useExport } from '../components/ExportDialog.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { TopBar } from '../components/TopBar.tsx'
 import { describeWorkflow, nodeIcon } from '../describe.ts'
@@ -60,13 +61,8 @@ export function Workflows() {
   const entities = useEntities()
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const exportAll = async () => {
-    try {
-      downloadExport(await api.exportWorkflows(), 'workflows')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }
+  const { exportWorkflows, dialog: exportDialog } = useExport(setError)
+  const exportAll = () => exportWorkflows(undefined, 'workflows')
 
   const importFile = async (file: File) => {
     setError(null)
@@ -79,10 +75,16 @@ export function Workflows() {
         throw new Error(`${file.name} isn't a JSON file.`)
       }
       const { created } = await api.importWorkflows(parsed)
+      const missing = created.reduce((n, wf) => n + (wf.missing_secrets ?? 0), 0)
       setNotice(
-        created.length === 1
+        (created.length === 1
           ? `Imported “${created[0].name}”. Check its steps, then go live.`
-          : `Imported ${created.length} workflows. Check their steps, then go live.`,
+          : `Imported ${created.length} workflows. Check their steps, then go live.`) +
+          (missing === 0
+            ? ''
+            : missing === 1
+              ? ' One step needs its password or token filled in again.'
+              : ` ${missing} steps need their passwords or tokens filled in again.`),
       )
       load()
     } catch (e) {
@@ -281,6 +283,7 @@ export function Workflows() {
           )}
         </div>
       </main>
+      {exportDialog}
       {deleting && (
         <Confirm
           danger

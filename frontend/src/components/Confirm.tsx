@@ -8,6 +8,8 @@ export function Confirm({
   children,
   confirmLabel,
   danger,
+  altLabel,
+  onAlt,
   onConfirm,
   onCancel,
 }: {
@@ -17,6 +19,9 @@ export function Confirm({
   confirmLabel: string
   /** Destructive action: red icon and button. */
   danger?: boolean
+  /** A second, less likely choice, shown between Cancel and the main one. */
+  altLabel?: string
+  onAlt?: () => void
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -45,6 +50,11 @@ export function Confirm({
           <button className="btn big" autoFocus={danger} onClick={onCancel}>
             Cancel
           </button>
+          {altLabel && onAlt && (
+            <button className="btn big" onClick={onAlt}>
+              {altLabel}
+            </button>
+          )}
           <button className={`btn big ${danger ? 'danger-solid' : 'primary'}`} autoFocus={!danger} onClick={onConfirm}>
             {confirmLabel}
           </button>

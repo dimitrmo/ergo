@@ -8,7 +8,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ergo_core::{Graph, NodeKind, RunRequest, blocks_test_run, has_errors, validate};
+use ergo_core::{
+    Graph, MASK, NodeKind, Redaction, Registry, RunRequest, blocks_test_run, has_errors, validate,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::{error, warn};
@@ -382,6 +384,31 @@ pub struct ExportFile {
 pub struct ExportedWorkflow {
     pub name: String,
     pub draft: Graph,
+    /// Steps whose passwords or tokens were left out of the file; import
+    /// reports them so they get filled in again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets_removed: Vec<String>,
+}
+
+/// A workflow as it goes into an export file. Unless `include_secrets`, its
+/// steps' literal passwords, tokens and API keys are emptied (template
+/// references stay) and the steps that had some are listed.
+pub fn exported(
+    registry: &Registry,
+    name: String,
+    mut draft: Graph,
+    include_secrets: bool,
+) -> ExportedWorkflow {
+    let secrets_removed = if include_secrets {
+        Vec::new()
+    } else {
+        registry.redact_graph(&mut draft, Redaction::Blank)
+    };
+    ExportedWorkflow {
+        name,
+        draft,
+        secrets_removed,
+    }
 }
 
 const EXPORT_FORMAT: &str = "ergo.workflows";
@@ -403,6 +430,9 @@ impl ExportFile {
 struct ExportQuery {
     /// Comma-separated workflow ids; all workflows when absent.
     ids: Option<String>,
+    /// Keep passwords, tokens and API keys in the file (off by default).
+    #[serde(default)]
+    include_secrets: bool,
 }
 
 async fn export_workflows(State(s): AppStateRef, Query(q): Query<ExportQuery>) -> ApiResult {
@@ -411,10 +441,7 @@ async fn export_workflows(State(s): AppStateRef, Query(q): Query<ExportQuery>) -
         s.db.list_workflows()?
             .into_iter()
             .filter(|wf| ids.as_ref().is_none_or(|ids| ids.contains(&wf.id.as_str())))
-            .map(|wf| ExportedWorkflow {
-                name: wf.name,
-                draft: wf.draft,
-            })
+            .map(|wf| exported(s.engine.registry(), wf.name, wf.draft, q.include_secrets))
             .collect();
     Ok(Json(json!(ExportFile::new(workflows))))
 }
@@ -447,6 +474,11 @@ async fn import_workflows(
             ),
         ));
     }
+    let missing_secrets: Vec<usize> = file
+        .workflows
+        .iter()
+        .map(|wf| wf.secrets_removed.len())
+        .collect();
     let workflows: Vec<(String, Graph)> = file
         .workflows
         .into_iter()
@@ -461,7 +493,8 @@ async fn import_workflows(
     let created = s.db.import_workflows(&workflows)?;
     let created: Vec<Value> = created
         .into_iter()
-        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .zip(missing_secrets)
+        .map(|((id, name), missing)| json!({ "id": id, "name": name, "missing_secrets": missing }))
         .collect();
     Ok(Json(json!({ "created": created })))
 }
@@ -478,7 +511,13 @@ async fn list_runs(State(s): AppStateRef, Query(q): Query<RunsQuery>) -> ApiResu
 }
 
 async fn get_run(State(s): AppStateRef, Path(id): Path<String>) -> ApiResult {
-    let (run, nodes) = s.db.get_run(&id)?.ok_or_else(ApiError::not_found)?;
+    let (run, mut nodes) = s.db.get_run(&id)?.ok_or_else(ApiError::not_found)?;
+    // Records from before secrets were masked at the source.
+    for node in &mut nodes {
+        s.engine
+            .registry()
+            .redact_config(&node.node_type, &mut node.config, Redaction::Mask);
+    }
     Ok(Json(json!({ "run": run, "nodes": nodes })))
 }
 
@@ -535,10 +574,74 @@ async fn db_rows(
 ) -> ApiResult {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
-    let page =
+    let mut page =
         s.db.browse_rows(&name, offset, limit)?
             .ok_or_else(ApiError::not_found)?;
+    mask_rows(
+        s.engine.registry(),
+        &page.table,
+        &page.columns,
+        &mut page.rows,
+    );
     Ok(Json(json!(page)))
+}
+
+/// Masks secrets on the Database page: steps' passwords and tokens inside
+/// workflow graphs and recorded step settings, and browsers' push keys.
+fn mask_rows(registry: &Registry, table: &str, columns: &[String], rows: &mut [Vec<Value>]) {
+    let col = |name: &str| columns.iter().position(|c| c == name);
+    // A JSON column held as text: parsed, masked, written back if it changed.
+    fn json_text(cell: &mut Value, mask: impl FnOnce(&mut Value) -> bool) {
+        if let Some(mut v) = cell
+            .as_str()
+            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            && mask(&mut v)
+        {
+            *cell = Value::String(v.to_string());
+        }
+    }
+    let graph = |cell: &mut Value| {
+        json_text(cell, |v| {
+            let Ok(mut g) = serde_json::from_value::<Graph>(v.clone()) else {
+                return false;
+            };
+            if registry.redact_graph(&mut g, Redaction::Mask).is_empty() {
+                return false;
+            }
+            *v = json!(g);
+            true
+        })
+    };
+    match table {
+        "workflows" => {
+            if let Some(i) = col("draft") {
+                rows.iter_mut().for_each(|r| graph(&mut r[i]));
+            }
+        }
+        "workflow_versions" => {
+            if let Some(i) = col("graph") {
+                rows.iter_mut().for_each(|r| graph(&mut r[i]));
+            }
+        }
+        "run_nodes" => {
+            if let (Some(c), Some(t)) = (col("config"), col("node_type")) {
+                for r in rows.iter_mut() {
+                    let kind = r[t].as_str().unwrap_or_default().to_string();
+                    json_text(&mut r[c], |v| {
+                        registry.redact_config(&kind, v, Redaction::Mask)
+                    });
+                }
+            }
+        }
+        "push_subscriptions" => {
+            for name in ["p256dh", "auth"] {
+                if let Some(i) = col(name) {
+                    rows.iter_mut().for_each(|r| r[i] = Value::from(MASK));
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 // MQTT monitor: what ergo published, and what arrives on a watched filter.
@@ -697,4 +800,74 @@ async fn push_test(State(s): AppStateRef, Path(id): Path<String>) -> ApiResult {
         ));
     }
     Ok(Json(json!({ "sent": report.sent })))
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    fn graph() -> Graph {
+        serde_json::from_value(json!({
+            "nodes": [
+                { "id": "t", "type": "trigger.manual" },
+                { "id": "dl", "type": "http.download", "config": {
+                    "url": "https://x.io/feed?token=abc",
+                    "auth": { "type": "bearer", "token": "t-456" } } }
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn exports_leave_secrets_out_unless_asked() {
+        let reg = crate::offline_registry().unwrap();
+        let wf = exported(&reg, "Feed".into(), graph(), false);
+        assert_eq!(wf.secrets_removed, vec!["dl".to_string()]);
+        let text = serde_json::to_string(&wf).unwrap();
+        assert!(!text.contains("t-456") && !text.contains("abc"), "{text}");
+        // The list travels in the file, so import can report it.
+        let back: ExportedWorkflow = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.secrets_removed, vec!["dl".to_string()]);
+
+        let full = exported(&reg, "Feed".into(), graph(), true);
+        assert!(full.secrets_removed.is_empty());
+        let text = serde_json::to_string(&full).unwrap();
+        assert!(text.contains("t-456") && !text.contains("secrets_removed"));
+    }
+
+    #[test]
+    fn the_database_page_masks_secrets() {
+        let reg = crate::offline_registry().unwrap();
+        let cols = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        let mut rows = vec![vec![json!("w1"), json!(json!(graph()).to_string())]];
+        mask_rows(&reg, "workflows", &cols(&["id", "draft"]), &mut rows);
+        let draft = rows[0][1].as_str().unwrap();
+        assert!(!draft.contains("t-456") && draft.contains(MASK), "{draft}");
+
+        let config =
+            json!({ "url": "https://x.io", "auth": { "type": "basic", "password": "pw" } });
+        let mut rows = vec![vec![json!("http.download"), json!(config.to_string())]];
+        mask_rows(
+            &reg,
+            "run_nodes",
+            &cols(&["node_type", "config"]),
+            &mut rows,
+        );
+        assert!(!rows[0][1].as_str().unwrap().contains("\"pw\""));
+
+        let mut rows = vec![vec![json!("b1"), json!("BNc…"), json!("k3y")]];
+        mask_rows(
+            &reg,
+            "push_subscriptions",
+            &cols(&["id", "p256dh", "auth"]),
+            &mut rows,
+        );
+        assert_eq!(rows[0], vec![json!("b1"), json!(MASK), json!(MASK)]);
+
+        // Other tables and cells without secrets are left exactly as they were.
+        let mut rows = vec![vec![json!("{\"a\":1}")]];
+        mask_rows(&reg, "meta", &cols(&["value"]), &mut rows);
+        assert_eq!(rows[0][0], "{\"a\":1}");
+    }
 }

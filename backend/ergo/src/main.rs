@@ -45,15 +45,13 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Check { file } => check(&file),
-        Cmd::Export => {
+        Cmd::Export { include_secrets } => {
             let db = Db::open(&cfg.data_dir)?;
+            let registry = offline_registry()?;
             let workflows = db
                 .list_workflows()?
                 .into_iter()
-                .map(|wf| api::ExportedWorkflow {
-                    name: wf.name,
-                    draft: wf.draft,
-                })
+                .map(|wf| api::exported(&registry, wf.name, wf.draft, include_secrets))
                 .collect();
             println!(
                 "{}",
@@ -93,17 +91,26 @@ fn push_key(data_dir: &std::path::Path) -> Result<Vec<u8>> {
     Ok(key)
 }
 
+/// Every step type, MQTT included, whatever this install's options, for the
+/// commands that only need the types (`check`, `export`): an HA client that
+/// never connects, MQTT off, a throwaway push key.
+fn offline_registry() -> Result<ergo_core::Registry> {
+    let (ha, _) = Ha::new("http://localhost:8123", None, chrono_tz::UTC)?;
+    let push = WebPush::new(&WebPush::generate_key(), Arc::new(NoSubscriptions))
+        .map_err(|e| anyhow!(e))?;
+    Ok(ergo_nodes::registry(
+        Some(Mqtt::disabled(None)),
+        ha,
+        Arc::new(push),
+    ))
+}
+
 /// Validates a workflow graph file; exits non-zero on errors (useful in CI).
 fn check(file: &std::path::Path) -> Result<()> {
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let graph: Graph = serde_json::from_str(&text).context("parsing workflow JSON")?;
-    // Checks every step type, MQTT included, whatever this install's options.
-    // An HA client that never connects: only the step types are needed.
-    let (ha, _) = Ha::new("http://localhost:8123", None, chrono_tz::UTC)?;
-    let push = WebPush::new(&WebPush::generate_key(), Arc::new(NoSubscriptions))
-        .map_err(|e| anyhow!(e))?;
-    let registry = ergo_nodes::registry(Some(Mqtt::disabled(None)), ha, Arc::new(push));
+    let registry = offline_registry()?;
     let issues = validate(&graph, &registry);
     for issue in &issues {
         println!(

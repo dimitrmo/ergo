@@ -15,8 +15,9 @@ import {
   useReactFlow,
 } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, api, downloadExport, type Issue, type NodeSchema, type Run, type RunDetail, type RunNode, type Workflow } from '../api.ts'
+import { ApiError, api, type Issue, type NodeSchema, type Run, type RunDetail, type RunNode, type Workflow } from '../api.ts'
 import { Confirm } from '../components/Confirm.tsx'
+import { useExport } from '../components/ExportDialog.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { TopBar } from '../components/TopBar.tsx'
 import { AddStep } from '../editor/AddStep.tsx'
@@ -279,14 +280,18 @@ function EditorInner({ id }: { id: string }) {
     }
   }
 
+  const { exportWorkflows, dialog: exportDialog } = useExport((text) =>
+    setToast({ kind: 'error', title: "Couldn't export it", text }),
+  )
   const exportThis = async () => {
     if (!workflow) return
     try {
       await save()
-      downloadExport(await api.exportWorkflows([id]), workflow.name)
     } catch (e) {
       setToast({ kind: 'error', title: "Couldn't export it", text: e instanceof Error ? e.message : String(e) })
+      return
     }
+    await exportWorkflows([id], workflow.name)
   }
 
   const duplicateThis = async () => {
@@ -693,6 +698,7 @@ function EditorInner({ id }: { id: string }) {
           )}
         </main>
 
+        {exportDialog}
         {confirmDelete && workflow && (
           <Confirm
             danger
