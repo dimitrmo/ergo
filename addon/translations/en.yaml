@@ -24,7 +24,8 @@ configuration:
       that would pass it fails with "temp space is full". ergo also keeps
       256 MB of the disk free.
   sidebar_icon:
-    name: Install sidebar icon
+    name: Sidebar icon check
     description: >-
-      Copy ergo-icons.js to www/ and load it from configuration.yaml so the
-      sidebar shows the ergo mark. Restart Home Assistant after the first start.
+      Check at start that the ergo mark for the sidebar is installed, and say
+      in the log what is missing. ergo never changes Home Assistant's files;
+      see the Documentation tab for the one-time setup.

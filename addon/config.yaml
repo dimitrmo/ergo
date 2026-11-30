@@ -17,10 +17,14 @@ panel_icon: ergo:logo
 panel_title: Ergo
 
 homeassistant_api: true
-# Read-write so the add-on can install the sidebar icon: www/ergo-icons.js
-# and an extra_module_url entry in configuration.yaml.
+# Read-only: ergo only checks that the sidebar icon (www/ergo-icons.js and
+# its extra_module_url entry in configuration.yaml) is installed, and the
+# log says what to do. It never writes to Home Assistant's config. The
+# add-on's own config folder gets a copy of ergo-icons.js to install.
 map:
   - type: homeassistant_config
+    read_only: true
+  - type: addon_config
     read_only: false
 services:
   - mqtt:want
