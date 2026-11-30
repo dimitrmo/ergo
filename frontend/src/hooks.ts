@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, type Entity, type NodeSchema, type Ready } from './api.ts'
 
 /** The latest /ready, shared from App so any component can read it. */
@@ -58,7 +58,11 @@ export function useEntities(): Entity[] {
 /** Calls `fn` `ms` after the last change to `deps`. */
 export function useDebounced(fn: () => void, deps: unknown[], ms: number) {
   const fnRef = useRef(fn)
-  fnRef.current = fn
+  // Keep the latest `fn` without restarting the timer. Refs may not be written
+  // during render, so this runs after each commit, before the timer can fire.
+  useLayoutEffect(() => {
+    fnRef.current = fn
+  })
   useEffect(() => {
     const t = setTimeout(() => fnRef.current(), ms)
     return () => clearTimeout(t)
