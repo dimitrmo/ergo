@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.32
+
+### Changed
+
+- Mask step secrets in history, exports and the Database page (ERGO-SEC-002)
+
 ## 0.0.31
 
 ### Changed
