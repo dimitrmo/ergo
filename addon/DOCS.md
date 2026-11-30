@@ -134,6 +134,7 @@ on the topic, if any.
 | `run_retention_days` | `7` | Run history older than this is deleted |
 | `run_retention_max` | `1000` | The oldest runs are deleted beyond this count |
 | `max_concurrent_runs` | `20` | Runs beyond this are skipped and logged |
+| `temp_space_mb` | `2048` | Room for large downloads, shared by all runs in progress; ergo also keeps 256 MB of the disk free |
 
 ## Troubleshooting
 

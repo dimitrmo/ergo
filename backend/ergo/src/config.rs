@@ -58,6 +58,10 @@ pub struct Cli {
     #[arg(long, env = "ERGO_MAX_CONCURRENT_RUNS")]
     pub max_concurrent_runs: Option<usize>,
 
+    /// Room for large downloads in <data>/tmp, shared by all runs, in MB.
+    #[arg(long, env = "ERGO_TEMP_SPACE_MB")]
+    pub temp_space_mb: Option<u64>,
+
     #[arg(long, env = "ERGO_RUN_RETENTION_DAYS")]
     pub run_retention_days: Option<u32>,
 
@@ -94,6 +98,7 @@ struct AddonOptions {
     run_retention_days: Option<u32>,
     run_retention_max: Option<u32>,
     max_concurrent_runs: Option<usize>,
+    temp_space_mb: Option<u64>,
 }
 
 /// Whether ergo uses MQTT, and which broker.
@@ -131,6 +136,7 @@ pub struct Config {
     pub log: String,
     pub tz: Option<String>,
     pub max_concurrent_runs: usize,
+    pub temp_space_mb: u64,
     pub run_retention_days: u32,
     pub run_retention_max: u32,
 }
@@ -180,6 +186,11 @@ impl Config {
                 .max_concurrent_runs
                 .or(opts.max_concurrent_runs)
                 .unwrap_or(20),
+            temp_space_mb: cli
+                .temp_space_mb
+                .or(opts.temp_space_mb)
+                .unwrap_or(2048)
+                .max(1),
             run_retention_days: cli
                 .run_retention_days
                 .or(opts.run_retention_days)

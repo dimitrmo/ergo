@@ -331,32 +331,65 @@ impl NodeExecutor for HttpDownload {
         let mut buf: Vec<u8> = Vec::new();
         let mut file: Option<(tokio::fs::File, std::path::PathBuf)> = None;
         let mut size = 0usize;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(stream_error)?;
-            size += chunk.len();
-            if size > max {
-                return Err(too_large(&final_url, max));
-            }
-            match &mut file {
-                Some((f, _)) => f.write_all(&chunk).await.map_err(io_error)?,
-                None if buf.len() + chunk.len() > INLINE_LIMIT && status.is_success() => {
-                    // Too big to keep inline: move what we have to a temp file.
-                    let dir = ctx.temp_dir.ok_or_else(|| {
-                        NodeError::new(ErrorKind::Other, "no temp folder for large downloads")
-                    })?;
-                    let path = dir.join(format!(
-                        "{}-{}.download",
-                        ctx.run_id,
-                        uuid::Uuid::new_v4().simple()
-                    ));
-                    let mut f = tokio::fs::File::create(&path).await.map_err(io_error)?;
-                    f.write_all(&buf).await.map_err(io_error)?;
-                    f.write_all(&chunk).await.map_err(io_error)?;
-                    buf.clear();
-                    file = Some((f, path));
+        // Bytes reserved in the shared temp budget for this download's file.
+        let mut on_disk = 0u64;
+        let reserve = |n: usize| match ctx.temp_space {
+            Some(space) => space
+                .reserve(ctx.run_id, n as u64)
+                .map_err(|e| NodeError::new(ErrorKind::Other, e.to_string())),
+            None => Ok(()),
+        };
+        let streamed: Result<(), NodeError> = async {
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(stream_error)?;
+                size += chunk.len();
+                if size > max {
+                    return Err(too_large(&final_url, max));
                 }
-                None => buf.extend_from_slice(&chunk),
+                match &mut file {
+                    Some((f, _)) => {
+                        reserve(chunk.len())?;
+                        on_disk += chunk.len() as u64;
+                        f.write_all(&chunk).await.map_err(io_error)?;
+                    }
+                    None if buf.len() + chunk.len() > INLINE_LIMIT && status.is_success() => {
+                        // Too big to keep inline: move what we have to a temp file.
+                        let dir = ctx.temp_dir.ok_or_else(|| {
+                            NodeError::new(ErrorKind::Other, "no temp folder for large downloads")
+                        })?;
+                        reserve(buf.len() + chunk.len())?;
+                        on_disk += (buf.len() + chunk.len()) as u64;
+                        let path = dir.join(format!(
+                            "{}-{}.download",
+                            ctx.run_id,
+                            uuid::Uuid::new_v4().simple()
+                        ));
+                        let f = tokio::fs::File::create(&path).await.map_err(io_error)?;
+                        let (f, _) = file.insert((f, path));
+                        f.write_all(&buf).await.map_err(io_error)?;
+                        f.write_all(&chunk).await.map_err(io_error)?;
+                        buf.clear();
+                    }
+                    None => buf.extend_from_slice(&chunk),
+                }
             }
+            if let Some((f, _)) = &mut file {
+                f.flush().await.map_err(io_error)?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = streamed {
+            // Don't hold a half-written file (and its share of the temp
+            // budget) until the run ends.
+            if let Some((f, path)) = file.take() {
+                drop(f);
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            if let Some(space) = ctx.temp_space {
+                space.give_back(ctx.run_id, on_disk);
+            }
+            return Err(e);
         }
 
         if !status.is_success() {
@@ -378,8 +411,7 @@ impl NodeExecutor for HttpDownload {
             "size": size,
         });
         match file {
-            Some((mut f, path)) => {
-                f.flush().await.map_err(io_error)?;
+            Some((_, path)) => {
                 ctx.log(format!(
                     "GET {final_url} → {} · {} · {content_type}, streamed to {}",
                     status.as_u16(),

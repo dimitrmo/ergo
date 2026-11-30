@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use ergo_core::{
     Engine, ErrorKind, Graph, NodeExecutor, NodeRecord, RunCtx, RunRequest, RunSink, RunStart,
-    RunStatus,
+    RunStatus, TempSpace,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, body_string, header, method, path, query_param};
@@ -226,6 +226,60 @@ async fn download_inline_large_and_errors() {
     assert!(ctx.take_logs().iter().any(|l| l.contains("streamed to")));
 }
 
+#[tokio::test]
+async fn downloads_share_the_temp_budget() {
+    let server = MockServer::start().await;
+    let big = 1024 * 1024 + 10;
+    Mock::given(method("GET"))
+        .and(path("/big"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'x'; big]))
+        .mount(&server)
+        .await;
+    let url = json!({ "url": format!("{}/big", server.uri()) });
+
+    let dir = std::env::temp_dir().join(format!("ergo-budget-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Room for one large download, not two.
+    let space = TempSpace::new(dir.clone(), 3 << 19, 0);
+    let (t, s) = ctx_parts();
+    let dl = HttpDownload::new();
+
+    let a = RunCtx::new(&t, &s)
+        .with_run("runA", None)
+        .with_temp_space(&space);
+    let first = dl.run(&url, &json!({}), &a).await.unwrap();
+    assert_eq!(first.output["size"], big);
+    assert_eq!(space.used(), big as u64);
+
+    // Another run downloading while runA's file is still there.
+    let b = RunCtx::new(&t, &s)
+        .with_run("runB", None)
+        .with_temp_space(&space);
+    let e = dl.run(&url, &json!({}), &b).await.unwrap_err();
+    assert!(e.message.contains("temp space is full"), "{}", e.message);
+    assert_eq!(
+        space.used(),
+        big as u64,
+        "the failed download gives its share back"
+    );
+    let files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(
+        files.len(),
+        1,
+        "the half-written file is deleted: {files:?}"
+    );
+
+    // Once runA ends (the engine deletes its files and releases it), runB fits.
+    std::fs::remove_file(first.output["path"].as_str().unwrap()).unwrap();
+    space.release("runA");
+    assert!(dl.run(&url, &json!({}), &b).await.is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[derive(Default)]
 struct Sink {
     nodes: Mutex<Vec<NodeRecord>>,
@@ -420,7 +474,7 @@ async fn the_rss_pipeline_from_the_doc() {
         4,
         Duration::from_secs(10),
     )
-    .with_temp_dir(dir);
+    .with_temp_space(TempSpace::new(dir, 64 << 20, 0));
     engine.start(RunRequest {
         workflow_id: "wf".into(),
         version: 0,
