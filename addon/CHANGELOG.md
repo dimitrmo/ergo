@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.38
+
+### Changed
+
+- Keep Parse step reads inside the temp folder (ERGO-SEC-006)
+
 ## 0.0.37
 
 ### Changed
