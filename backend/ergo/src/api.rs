@@ -100,7 +100,31 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::delete(push_unsubscribe),
         )
         .route("/api/push/subscriptions/{id}/test", post(push_test))
+        .layer(axum::middleware::from_fn(same_origin_only))
         .with_state(state)
+}
+
+/// Refuses requests that change things when the browser says they came from
+/// another site. Routes with no body (run, activate, enable, disable,
+/// duplicate, push test) need no CORS preflight, so without this a page on
+/// another site that knew the Ingress address could fire them with the
+/// user's HA session. HA's Ingress URL and cookie are the first lock; this is
+/// the second.
+///
+/// Only `Sec-Fetch-Site` is checked: every current browser sends it, the UI
+/// sends `same-origin`, and tools such as curl or the healthcheck send none.
+/// `Origin` is not compared with `Host`, because HA's Ingress proxy rewrites
+/// the host.
+async fn same_origin_only(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::http::Method;
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let site = req.headers().get("sec-fetch-site").map(|v| v.as_bytes());
+    if !safe && site.is_some_and(|s| s != b"same-origin" && s != b"none") {
+        warn!(method = %req.method(), path = %req.uri().path(), "refused a cross-site request");
+        return ApiError::bad(StatusCode::FORBIDDEN, "cross-site requests are not allowed")
+            .into_response();
+    }
+    next.run(req).await
 }
 
 /// Liveness for the add-on watchdog. Deliberately ignores HA and MQTT, so an
@@ -869,5 +893,57 @@ mod secret_tests {
         let mut rows = vec![vec![json!("{\"a\":1}")]];
         mask_rows(&reg, "meta", &cols(&["value"]), &mut rows);
         assert_eq!(rows[0][0], "{\"a\":1}");
+    }
+}
+
+#[cfg(test)]
+mod same_origin_tests {
+    use super::same_origin_only;
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::routing::post;
+    use tower::ServiceExt;
+
+    fn app() -> Router {
+        Router::new()
+            .route(
+                "/api/workflows/{id}/run",
+                post(|| async { "ran" }).get(|| async { "read" }),
+            )
+            .layer(axum::middleware::from_fn(same_origin_only))
+    }
+
+    async fn status(method: &str, site: Option<&str>) -> StatusCode {
+        let mut req = Request::builder()
+            .method(method)
+            .uri("/api/workflows/x/run");
+        if let Some(site) = site {
+            req = req.header("sec-fetch-site", site);
+        }
+        app()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn refuses_changes_from_other_sites() {
+        for site in ["cross-site", "same-site", "something-new"] {
+            assert_eq!(
+                status("POST", Some(site)).await,
+                StatusCode::FORBIDDEN,
+                "{site}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn lets_the_ui_tools_and_reads_through() {
+        assert_eq!(status("POST", Some("same-origin")).await, StatusCode::OK);
+        assert_eq!(status("POST", Some("none")).await, StatusCode::OK);
+        assert_eq!(status("POST", None).await, StatusCode::OK);
+        assert_eq!(status("GET", Some("cross-site")).await, StatusCode::OK);
     }
 }

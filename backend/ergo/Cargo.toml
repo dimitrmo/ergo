@@ -29,3 +29,6 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.8"
 uuid = { version = "1.26.1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
