@@ -78,10 +78,30 @@ impl PushStore for NoSubscriptions {
 /// ergo's private VAPID key, made on first start. It lives in its own file
 /// (readable by ergo only) rather than the database, so the Database page
 /// never shows it; HA backups still include it.
+///
+/// A key that can't be used (an empty or cut-short file, say after the disk
+/// filled up) is moved aside to push.key.bad and replaced, so ergo still
+/// starts; browsers then have to turn notifications on again. A file that
+/// can't be read at all (permissions) stops start-up instead of being
+/// replaced.
 fn push_key(data_dir: &std::path::Path) -> Result<Vec<u8>> {
     let path = data_dir.join("push.key");
-    if let Ok(key) = std::fs::read(&path) {
-        return Ok(key);
+    match std::fs::read(&path) {
+        Ok(key) => match WebPush::check_key(&key) {
+            Ok(()) => return Ok(key),
+            Err(e) => {
+                let bad = data_dir.join("push.key.bad");
+                std::fs::rename(&path, &bad)
+                    .with_context(|| format!("moving {} aside", path.display()))?;
+                warn!(
+                    error = %e,
+                    kept = %bad.display(),
+                    "the web push key can't be used; making a new one, so browsers must turn notifications on again"
+                );
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     }
     let key = WebPush::generate_key();
     let mut opts = std::fs::OpenOptions::new();
@@ -343,4 +363,38 @@ async fn shutdown() {
         _ = term => {}
     }
     info!("shutting down");
+}
+
+#[cfg(test)]
+mod push_key_tests {
+    use super::push_key;
+    use ergo_nodes::WebPush;
+
+    fn dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ergo-pushkey-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn makes_a_key_once_and_keeps_it() {
+        let d = dir();
+        let first = push_key(&d).unwrap();
+        assert!(WebPush::check_key(&first).is_ok());
+        assert_eq!(push_key(&d).unwrap(), first);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn replaces_an_empty_or_cut_short_key() {
+        for broken in [&[][..], &[7u8; 10][..], &[0u8; 32][..]] {
+            let d = dir();
+            std::fs::write(d.join("push.key"), broken).unwrap();
+            let key = push_key(&d).unwrap();
+            assert!(WebPush::check_key(&key).is_ok(), "{} bytes", broken.len());
+            assert_eq!(std::fs::read(d.join("push.key")).unwrap(), key);
+            assert_eq!(std::fs::read(d.join("push.key.bad")).unwrap(), broken);
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
 }
