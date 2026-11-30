@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.39
+
+### Changed
+
+- Read-only CI token by default, actions pinned to SHAs (ERGO-SEC-007)
+
 ## 0.0.38
 
 ### Changed
