@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.33
+
+### Changed
+
+- Build the add-on on the official nginx 1.31 alpine image
+- Send security headers from nginx (ERGO-SEC-005)
+
 ## 0.0.32
 
 ### Changed
