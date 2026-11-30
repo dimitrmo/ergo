@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.36
+
+### Changed
+
+- Mount Home Assistant's config read-only (ERGO-SEC-003)
+
 ## 0.0.35
 
 ### Changed
