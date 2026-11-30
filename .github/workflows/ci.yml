@@ -193,7 +193,10 @@ jobs:
                 done
                 if grep -qi '^ *Server: nginx/' <<< "$headers"; then echo "::error::$path shows the nginx version"; exit 1; fi
               done
-              echo "security headers ok"; exit 0
+              echo "security headers ok"
+              # ergo runs as its own user, never root.
+              docker exec ergo ps -o user,comm | grep -Eq '^ergo +ergo$' || { echo "::error::ergo is not running as the ergo user"; docker exec ergo ps -o user,comm; exit 1; }
+              echo "non-root ok"; exit 0
             fi
             sleep 1
           done

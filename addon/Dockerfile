@@ -6,6 +6,12 @@ FROM nginx:1.31-alpine
 
 ARG BUILD_ARCH=amd64
 
+# ergo runs as its own user; run.sh keeps root only for start-up chores and
+# nginx's master process (its workers are the nginx user).
+RUN apk add --no-cache su-exec \
+    && addgroup -S -g 1000 ergo \
+    && adduser -S -D -H -u 1000 -G ergo -h /data -s /sbin/nologin ergo
+
 COPY rootfs /
 COPY ui /usr/share/ergo/ui
 COPY ergo-icons.js /usr/share/ergo/ergo-icons.js
