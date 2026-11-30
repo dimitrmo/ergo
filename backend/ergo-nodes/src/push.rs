@@ -78,7 +78,19 @@ impl WebPush {
         ES256KeyPair::generate().to_bytes()
     }
 
+    /// Whether `private_key` is a usable VAPID key. The key library panics on
+    /// a key of the wrong length, so the length is checked first.
+    pub fn check_key(private_key: &[u8]) -> Result<(), String> {
+        if private_key.len() != 32 {
+            return Err(format!("the key is {} bytes, not 32", private_key.len()));
+        }
+        ES256KeyPair::from_bytes(private_key)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     pub fn new(private_key: &[u8], store: Arc<dyn PushStore>) -> Result<Self, String> {
+        Self::check_key(private_key)?;
         let key = ES256KeyPair::from_bytes(private_key).map_err(|e| e.to_string())?;
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(crate::http::tls_config())
