@@ -281,8 +281,11 @@ impl NodeExecutor for DataParse {
         // The bytes: a streamed file, the inline body, or the input itself as text.
         let bytes: Vec<u8> = if let Some(path) = input["path"].as_str() {
             let path = std::path::Path::new(path);
-            // Only files this run downloaded, never arbitrary paths from the input.
-            let allowed = ctx.temp_dir.is_some_and(|d| path.starts_with(d))
+            // Only files this run downloaded, never arbitrary paths from the input:
+            // a direct child of the temp folder (`parent` is compared as written,
+            // so `tmp/../x` does not match, and `..` has no file name) whose
+            // name starts with the run id.
+            let allowed = ctx.temp_dir.is_some_and(|d| path.parent() == Some(d))
                 && path
                     .file_name()
                     .is_some_and(|n| n.to_string_lossy().starts_with(ctx.run_id));

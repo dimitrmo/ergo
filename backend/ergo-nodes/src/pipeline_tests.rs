@@ -85,6 +85,44 @@ async fn parse_refuses_files_it_did_not_download() {
 }
 
 #[tokio::test]
+async fn parse_refuses_paths_that_climb_out_of_the_temp_folder() {
+    let (t, s) = ctx_parts();
+    let root = std::env::temp_dir().join(format!("ergo-sec006-{}", std::process::id()));
+    let dir = root.join("tmp");
+    std::fs::create_dir_all(dir.join("run1-sub")).unwrap();
+    // Named like a download of this run, but one level above the temp folder.
+    std::fs::write(root.join("run1-secret.xml"), "<a>secret</a>").unwrap();
+    std::fs::write(dir.join("run1-sub").join("run1-nested.xml"), "<a>x</a>").unwrap();
+    std::fs::write(dir.join("run1-ok.xml"), "<a>ok</a>").unwrap();
+    let ctx = RunCtx::new(&t, &s).with_run("run1", Some(&dir));
+    let parse = |p: std::path::PathBuf| {
+        let input = json!({ "path": p.to_string_lossy() });
+        let ctx = &ctx;
+        async move {
+            DataParse::new()
+                .run(&json!({ "format": "xml" }), &input, ctx)
+                .await
+        }
+    };
+
+    for bad in [
+        dir.join("..").join("run1-secret.xml"),
+        dir.join("run1-sub")
+            .join("..")
+            .join("..")
+            .join("run1-secret.xml"),
+        dir.join("run1-sub").join("run1-nested.xml"),
+        dir.join("run1-ok.xml").join(".."),
+    ] {
+        let e = parse(bad.clone()).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Config, "{}", bad.display());
+    }
+    // A file this run downloaded still parses.
+    assert!(parse(dir.join("run1-ok.xml")).await.is_ok());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test]
 async fn filter_keeps_matching_items_and_uses_the_empty_port() {
     let (t, s) = ctx_parts();
     let ctx = RunCtx::new(&t, &s);
