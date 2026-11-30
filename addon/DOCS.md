@@ -73,24 +73,35 @@ you activate again.
 
 ## Sidebar icon
 
-The sidebar entry uses the ergo mark, which Home Assistant doesn't ship. When
-the add-on starts, it copies `ergo-icons.js` to `www/` in your Home Assistant
-config folder and loads it on every page by adding this to
-`configuration.yaml` (the original is kept as
-`configuration.yaml.ergo-backup`):
+The sidebar entry uses the ergo mark, which Home Assistant doesn't ship, so
+it needs a one-time setup. ergo sees Home Assistant's config folder read-only
+and never changes it; it only checks the setup at start and says in its log
+what is missing.
 
-```yaml
-frontend:
-  extra_module_url:
-    - /local/ergo-icons.js
-```
+1. Start the add-on once. It puts `ergo-icons.js` in its own config folder,
+   `addon_configs/<id>_ergo/` (shown by the Samba, File editor and SSH
+   add-ons).
+2. Copy that file to `www/` in your Home Assistant config folder (create
+   `www/` if it doesn't exist).
+3. Add this to `configuration.yaml`, merging it into an existing `frontend:`
+   block if you have one:
 
-After the add-on's first start, restart Home Assistant and reload the browser.
+   ```yaml
+   frontend:
+     extra_module_url:
+       - /local/ergo-icons.js
+   ```
 
-If `configuration.yaml` already sets `extra_module_url`, has `frontend:` more
-than once, or includes it from another file, the add-on leaves it alone and
-its log says what to add. Turn the `sidebar_icon` option off to stop the
-add-on touching `www/` and `configuration.yaml`.
+4. Restart Home Assistant and reload the browser.
+
+When an update changes the icon, the log asks you to copy the file again;
+then raise `?v=` on the URL (for example `/local/ergo-icons.js?v=2`) so
+browsers fetch the new copy. Turn the `sidebar_icon` option off to stop the
+check, for example if you load the file from another YAML file. Without the
+setup, the sidebar entry shows no icon; everything else works.
+
+Earlier versions installed the icon themselves and may have left
+`configuration.yaml.ergo-backup` behind; it is safe to delete.
 
 Still blank? Open `/local/ergo-icons.js` in the browser: a 404 means Home
 Assistant hasn't been restarted since `www/` was created. Otherwise, the
