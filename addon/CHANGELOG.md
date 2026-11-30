@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.40
+
+### Changed
+
+- Drop the AppArmor profile from this change (ERGO-SEC-008)
+- Run ergo as its own user; add an AppArmor profile (ERGO-SEC-008)
+
 ## 0.0.39
 
 ### Changed
