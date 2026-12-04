@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 async-trait = "0.1.92"
 chrono = "0.4.45"
-croner = "4.0.0"
+croner = "5.0.1"
 ergo-core = { version = "0.0.41", path = "../ergo-core" }
 futures-util = "0.3.34"
 quick-xml = "0.42.0"
