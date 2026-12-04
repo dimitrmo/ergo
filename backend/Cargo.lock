@@ -1620,9 +1620,9 @@ dependencies = [
 
 [[package]]
 name = "jsonata-core"
-version = "2.2.15"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a5a6c86032afce2763db49f30db39a09776d0b1cac7aef88e34bab9988dde52"
+checksum = "9db7357274e20d80a4798b88abb519d3ee87c4d9042eaf91538d7aec10704530"
 dependencies = [
  "base64 0.23.1",
  "indexmap",
@@ -1698,9 +1698,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libm"
