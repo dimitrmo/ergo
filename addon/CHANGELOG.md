@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.42
+
+### Changed
+
+- Bump the actions group with 2 updates
+
 ## 0.0.41
 
 ### Changed
