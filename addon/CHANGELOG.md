@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.47
+
+### Changed
+
+- Bump croner from 4.0.2 to 5.1.0 in /backend
+
 ## 0.0.46
 
 ### Changed
