@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.44
+
+### Changed
+
+- Bump rusqlite from 0.41.1 to 0.43.0 in /backend
+
 ## 0.0.43
 
 ### Changed
