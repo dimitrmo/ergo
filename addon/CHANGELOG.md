@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.46
+
+### Changed
+
+- Bump the npm-minor-patch group across 1 directory with 4 updates
+
 ## 0.0.45
 
 ### Changed
