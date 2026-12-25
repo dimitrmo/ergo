@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.45
+
+### Changed
+
+- Bump taiki-e/install-action
+
 ## 0.0.44
 
 ### Changed
