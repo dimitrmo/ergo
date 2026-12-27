@@ -11,6 +11,10 @@
   No code and no YAML. Just say what should happen.
 </p>
 
+<p align="center">
+  <a href="https://github.com/dimitrmo/ergo/actions/workflows/ci.yml"><img src="https://github.com/dimitrmo/ergo/blob/badges/coverage.svg?raw=true" alt="Test coverage"></a>
+</p>
+
 ---
 
 Ergo lives in your Home Assistant sidebar. With it you build automations by snapping steps

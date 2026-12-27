@@ -14,7 +14,7 @@ TARGET         := $(TARGET_$(ARCH))
 -include .env
 export
 
-.PHONY: help dev-up dev-down dev-bootstrap dev-sidebar mqtt-watch dev ui-dev test lint ui binary addon image run-image deploy clean
+.PHONY: help dev-up dev-down dev-bootstrap dev-sidebar mqtt-watch dev ui-dev test coverage lint ui binary addon image run-image deploy clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | expand -t 16
@@ -40,9 +40,12 @@ dev: ## Run the backend against the dev stack (reads .env)
 ui-dev: ## Run the Vite dev server (proxies the API to the backend)
 	cd frontend && npm run dev
 
-test: ## Backend tests, frontend type-check
+test: ## Backend and frontend tests, frontend type-check
 	cargo test --manifest-path backend/Cargo.toml
-	cd frontend && npx tsc -b
+	cd frontend && npx tsc -b && npm test
+
+coverage: ## Test coverage of both parts, with line-by-line reports in build/coverage
+	dev/coverage.sh
 
 lint: ## Formatting and lints, as CI runs them
 	cargo fmt --manifest-path backend/Cargo.toml --check
