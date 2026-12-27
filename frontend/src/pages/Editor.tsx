@@ -5,6 +5,7 @@ import {
   type Connection,
   Controls,
   type Edge,
+  type FitViewOptions,
   type IsValidConnection,
   MarkerType,
   ReactFlow,
@@ -147,9 +148,10 @@ function EditorInner({ id }: { id: string }) {
   const fit = useCallback(() => {
     const first = !fitted.current
     const focus = focusRef.current
-    const view = focus
-      ? { nodes: [{ id: focus }], duration: first ? 0 : 300, padding: 0.6, minZoom: 1, maxZoom: 1.2 }
-      : { duration: first ? 0 : 250, padding: 0.35, maxZoom: 0.9 }
+    // Padding is per side, as a share of the canvas (a bare number is pixels).
+    const view: FitViewOptions = focus
+      ? { nodes: [{ id: focus }], duration: first ? 0 : 300, padding: '18.75%', minZoom: 1, maxZoom: 1.2 }
+      : { duration: first ? 0 : 250, padding: '13%', maxZoom: 0.9 }
     fitView(view).then(() => {
       // Reveal on the next frame, once the fitted view has been painted.
       if (first) requestAnimationFrame(() => setReady(true))
@@ -618,7 +620,7 @@ function EditorInner({ id }: { id: string }) {
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
               connectOnClick={false}
-              colorMode="dark"
+              forceColorMode="dark"
               isValidConnection={isValidConnection}
               onNodeClick={(_, n) => select(n.id)}
               onPaneClick={() => select(null)}

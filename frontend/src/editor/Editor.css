@@ -153,6 +153,13 @@
   animation-duration: 0.6s;
 }
 
+/* React Flow's styles sit in a cascade layer, so the app-wide :focus-visible
+   outline would win over its own `outline: none` here. */
+.react-flow__edge:focus-visible,
+.react-flow__nodesselection-rect:focus-visible {
+  outline: none;
+}
+
 .react-flow__controls {
   display: flex;
   flex-direction: column;
