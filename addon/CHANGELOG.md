@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.48
+
+### Changed
+
+- Keep ring after rustls deprecated its provider
+- Bump the cargo-minor-patch group across 1 directory with 10 updates
+
 ## 0.0.47
 
 ### Changed
