@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.49
+
+### Changed
+
+- Adapt the editor to React Flow 13
+- Bump @xyflow/react from 12.12.1 to 13.1.0 in /frontend
+
 ## 0.0.48
 
 ### Changed
