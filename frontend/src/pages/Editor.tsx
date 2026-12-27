@@ -15,7 +15,7 @@ import {
   useNodesState,
   useReactFlow,
 } from '@xyflow/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api, type Issue, type NodeSchema, type Run, type RunDetail, type RunNode, type Workflow } from '../api.ts'
 import { Confirm } from '../components/Confirm.tsx'
 import { useExport } from '../components/ExportDialog.tsx'
@@ -122,7 +122,8 @@ function EditorInner({ id }: { id: string }) {
         loaded.current = true
         if (!flow.nodes.length) setReady(true)
         const list = await loadRuns()
-        if (list[0]) showRun(list[0].id)
+        // Without it the canvas just shows no results.
+        if (list[0]) showRun(list[0].id).catch(() => {})
       })
       .catch((e) => (e instanceof ApiError && e.status === 404 ? setMissing(true) : setToast({ kind: 'error', title: e.message })))
   }, [id, loadRuns, showRun, setNodes, setEdges])
@@ -131,7 +132,7 @@ function EditorInner({ id }: { id: string }) {
   useEffect(() => {
     const t = setInterval(async () => {
       const list = await loadRuns().catch(() => null)
-      if (list?.[0] && follow && busy !== 'run' && list[0].id !== shown?.run.id && list[0].status !== 'running') showRun(list[0].id)
+      if (list?.[0] && follow && busy !== 'run' && list[0].id !== shown?.run.id && list[0].status !== 'running') showRun(list[0].id).catch(() => {})
     }, 4000)
     return () => clearInterval(t)
   }, [loadRuns, showRun, follow, shown, busy])
@@ -203,22 +204,50 @@ function EditorInner({ id }: { id: string }) {
     return () => clearTimeout(t)
   }, [toast])
 
-  const save = useCallback(async () => {
-    if (!loaded.current || snapshot === savedSnapshot.current) return
-    const snap = snapshot
-    setSaveState('saving')
-    try {
-      const r = await api.saveWorkflow(id, { name: name.trim() || undefined, draft: graph })
-      savedSnapshot.current = snap
-      setWorkflow(r.workflow)
-      setIssues(r.issues)
-      setSaveState('saved')
-    } catch {
-      setSaveState('error')
+  /** Saves what is on screen; throws when it can't, so nothing goes on with an older draft. */
+  const saving = useRef<Promise<void>>(Promise.resolve())
+  const save = useCallback(() => {
+    const write = async () => {
+      if (!loaded.current || snapshot === savedSnapshot.current) return
+      setSaveState('saving')
+      try {
+        const r = await api.saveWorkflow(id, { name: name.trim() || undefined, draft: graph })
+        savedSnapshot.current = snapshot
+        setWorkflow(r.workflow)
+        setIssues(r.issues)
+        setSaveState('saved')
+      } catch (e) {
+        setSaveState('error')
+        throw e
+      }
     }
+    // One after the other, so an older draft can't arrive last and win.
+    saving.current = saving.current.catch(() => {}).then(write)
+    return saving.current
   }, [id, name, graph, snapshot])
+  // For saves nobody waits for; the title shows when one failed.
+  const saveQuietly = () => save().catch(() => {})
 
-  useDebounced(save, [snapshot], 500)
+  useDebounced(saveQuietly, [snapshot], 500)
+
+  // Tries a failed save again until it works.
+  useEffect(() => {
+    if (saveState !== 'error') return
+    const t = setTimeout(() => save().catch(() => {}), 5000)
+    return () => clearTimeout(t)
+  }, [saveState, save])
+
+  // Leaving the editor saves what the timer above hasn't yet.
+  const lastSave = useRef(saveQuietly)
+  useLayoutEffect(() => {
+    lastSave.current = saveQuietly
+  })
+  useEffect(
+    () => () => {
+      lastSave.current()
+    },
+    [],
+  )
 
   const goLive = async () => {
     setBusy('live')
@@ -237,7 +266,7 @@ function EditorInner({ id }: { id: string }) {
   }
 
   const tryIt = useCallback(async () => {
-    if (!nodes.length) return
+    if (!nodes.length || busy) return
     setBusy('run')
     setShown(null)
     try {
@@ -270,12 +299,13 @@ function EditorInner({ id }: { id: string }) {
     } finally {
       setBusy(null)
     }
-  }, [id, nodes.length, save, loadRuns])
+  }, [id, nodes.length, busy, save, loadRuns])
 
   const deleteWorkflow = async () => {
     setConfirmDelete(false)
     try {
       await api.deleteWorkflow(id)
+      loaded.current = false // Nothing left to save to.
       window.location.hash = '#/'
     } catch (e) {
       setToast({ kind: 'error', title: "Couldn't delete it", text: e instanceof Error ? e.message : String(e) })
@@ -308,8 +338,12 @@ function EditorInner({ id }: { id: string }) {
 
   const toggleEnabled = async () => {
     if (!workflow) return
-    const r = await api.setEnabled(id, !workflow.enabled)
-    setWorkflow(r.workflow)
+    try {
+      const r = await api.setEnabled(id, !workflow.enabled)
+      setWorkflow(r.workflow)
+    } catch (e) {
+      setToast({ kind: 'error', title: `Couldn't turn it ${workflow.enabled ? 'off' : 'on'}`, text: e instanceof Error ? e.message : String(e) })
+    }
   }
 
   const select = (nodeId: string | null) => {
@@ -693,7 +727,7 @@ function EditorInner({ id }: { id: string }) {
               shownRunId={shown?.run.id ?? null}
               onShow={(runId) => {
                 setFollow(runId === runs[0]?.id)
-                showRun(runId)
+                showRun(runId).catch((e) => setToast({ kind: 'error', title: "Couldn't load that run", text: e.message }))
               }}
               onClose={() => setHistoryOpen(false)}
             />

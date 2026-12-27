@@ -23,8 +23,8 @@ concurrency:
   # version, and a publish is never stopped half-way.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Every job's token can only read the repository; the image and release jobs
-# ask for more themselves. Actions are pinned to commit SHAs (Dependabot's
+# Every job's token can only read the repository; the badge, image and release
+# jobs ask for more themselves. Actions are pinned to commit SHAs (Dependabot's
 # github-actions updates keep them current; the version comment is what it
 # reads). dtolnay/rust-toolchain has no releases, so it is pinned to its
 # `stable` branch head and bumped by hand.
@@ -73,7 +73,61 @@ jobs:
       - run: npm ci
       - run: npx oxlint src --deny-warnings
       - run: npx tsc -b
+      - run: npm test
       - run: npx vite build
+
+  # Runs every test again, measured, next to the jobs above rather than in
+  # them, so releases don't wait for it. Fails when coverage drops below the
+  # floors in dev/coverage.sh.
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-24.04
+    outputs:
+      percent: ${{ steps.measure.outputs.percent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-llvm-cov
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - id: measure
+        run: dev/coverage.sh coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: coverage
+          retention-days: 14
+
+  # On its own, so that no test or dependency runs with a token that can write.
+  badge:
+    name: Coverage badge
+    needs: coverage
+    # Also when coverage fell below its floor: the badge shows what is true.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && needs.coverage.outputs.percent != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # Keeps its credentials: the script pushes the badges branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: dev/publish-coverage-badge.sh "$PERCENT"
+        env:
+          PERCENT: ${{ needs.coverage.outputs.percent }}
 
   addon:
     name: Add-on config

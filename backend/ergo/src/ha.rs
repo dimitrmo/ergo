@@ -59,6 +59,12 @@ type Command = (Value, oneshot::Sender<Result<Value, String>>);
 /// well within this.
 const CALL_MEMORY: Duration = Duration::from_secs(60);
 
+/// The most a connection may take, up to being logged in.
+const HANDSHAKE: Duration = Duration::from_secs(30);
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// Without a word from HA for this long (two unanswered pings), reconnect.
+const SILENCE: Duration = Duration::from_secs(75);
+
 pub struct Ha {
     ws_url: String,
     token: Option<String>,
@@ -234,6 +240,10 @@ impl Ha {
                     backoff = Duration::from_secs(1);
                 }
                 Err(e) => {
+                    // It worked until now, so don't wait as if HA were away.
+                    if self.status().connected {
+                        backoff = Duration::from_secs(1);
+                    }
                     warn!(error = %e, retry_in = backoff.as_secs(), "HA connection failed");
                     self.set_status(|s| s.error = Some(e.to_string()));
                 }
@@ -248,23 +258,29 @@ impl Ha {
         let Some(token) = &self.token else {
             bail!("no HA token: set ERGO_HA_TOKEN");
         };
-        let (ws, _) = connect_async(&self.ws_url)
-            .await
-            .with_context(|| format!("connecting to {}", self.ws_url))?;
-        let (mut tx, mut rx) = ws.split();
-
         // auth_required -> auth -> auth_ok
-        let hello = next_json(&mut rx).await?;
-        if hello["type"] != "auth_required" {
-            bail!("unexpected greeting: {hello}");
-        }
-        tx.send(Message::Text(
-            json!({ "type": "auth", "access_token": token })
-                .to_string()
-                .into(),
-        ))
-        .await?;
-        let auth = next_json(&mut rx).await?;
+        let handshake = async {
+            let (ws, _) = connect_async(&self.ws_url)
+                .await
+                .with_context(|| format!("connecting to {}", self.ws_url))?;
+            let (mut tx, mut rx) = ws.split();
+            let hello = next_json(&mut rx).await?;
+            if hello["type"] != "auth_required" {
+                bail!("unexpected greeting: {hello}");
+            }
+            tx.send(Message::Text(
+                json!({ "type": "auth", "access_token": token })
+                    .to_string()
+                    .into(),
+            ))
+            .await?;
+            let auth = next_json(&mut rx).await?;
+            Ok((tx, rx, auth))
+        };
+        // HA can accept a connection while it starts and then say nothing.
+        let (mut tx, mut rx, auth) = tokio::time::timeout(HANDSHAKE, handshake)
+            .await
+            .map_err(|_| anyhow!("{} didn't answer", self.ws_url))??;
         if auth["type"] != "auth_ok" {
             bail!(
                 "authentication failed: {}",
@@ -285,8 +301,9 @@ impl Ha {
         }
         let mut next_id = 10;
         let mut pending: HashMap<u64, oneshot::Sender<Result<Value, String>>> = HashMap::new();
-        let mut ping = tokio::time::interval(Duration::from_secs(30));
+        let mut ping = tokio::time::interval(PING_EVERY);
         ping.tick().await;
+        let mut last_frame = tokio::time::Instant::now();
 
         info!(url = %self.ws_url, ?version, "connected to Home Assistant");
         // Integrations may have changed while disconnected.
@@ -301,6 +318,7 @@ impl Ha {
             tokio::select! {
                 frame = rx.next() => {
                     let Some(frame) = frame else { return Ok(()) };
+                    last_frame = tokio::time::Instant::now();
                     let text = match frame? {
                         Message::Text(t) => t,
                         Message::Close(_) => return Ok(()),
@@ -336,12 +354,22 @@ impl Ha {
                 }
                 cmd = commands.recv() => {
                     let Some((mut msg, reply)) = cmd else { return Ok(()) };
+                    // Its caller gave up while HA was away. Sending it now
+                    // would, say, turn on a light long after its run failed.
+                    if reply.is_closed() {
+                        continue;
+                    }
                     next_id += 1;
                     msg["id"] = json!(next_id);
                     pending.insert(next_id, reply);
                     tx.send(Message::Text(msg.to_string().into())).await?;
                 }
                 _ = ping.tick() => {
+                    // Every ping gets a pong, so silence means HA hangs or the
+                    // connection is dead, though nothing has closed it.
+                    if last_frame.elapsed() > SILENCE {
+                        bail!("HA stopped answering");
+                    }
                     next_id += 1;
                     tx.send(Message::Text(json!({ "id": next_id, "type": "ping" }).to_string().into())).await?;
                 }

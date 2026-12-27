@@ -5,6 +5,21 @@ mod ha;
 mod mqtt;
 mod triggers;
 
+#[cfg(test)]
+mod api_tests;
+#[cfg(test)]
+mod config_tests;
+#[cfg(test)]
+mod db_tests;
+#[cfg(test)]
+mod ha_tests;
+#[cfg(test)]
+mod mqtt_tests;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod triggers_tests;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

@@ -43,8 +43,15 @@ export function Workflows() {
           await new Promise((r) => setTimeout(r, 300))
           detail = await api.runDetail(outcome.run_id)
         }
-        const ok = detail.run.status === 'success'
-        setRun(wf.id, { phase: 'done', ok, text: ok ? 'Done! It ran just now.' : `Failed: ${detail.run.error ?? 'unknown error'}` })
+        const { status, error } = detail.run
+        setRun(
+          wf.id,
+          status === 'success'
+            ? { phase: 'done', ok: true, text: 'Done! It ran just now.' }
+            : status === 'running'
+              ? { phase: 'done', ok: true, text: 'Still running. Its History shows how it ends.' }
+              : { phase: 'done', ok: false, text: `Failed: ${error ?? 'unknown error'}` },
+        )
       }
     } catch (e) {
       setRun(wf.id, { phase: 'done', ok: false, text: e instanceof Error ? e.message : String(e) })
@@ -57,6 +64,8 @@ export function Workflows() {
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
+  /** Of loading the list; goes away when the next try works. */
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const entities = useEntities()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -95,8 +104,11 @@ export function Workflows() {
   const load = () =>
     api
       .workflows()
-      .then(setWorkflows)
-      .catch((e) => setError(e.message))
+      .then((list) => {
+        setWorkflows(list)
+        setLoadError(null)
+      })
+      .catch((e) => setLoadError(e.message))
 
   useEffect(() => {
     load()
@@ -106,8 +118,13 @@ export function Workflows() {
 
   const create = async () => {
     if (!name.trim()) return
-    const { workflow } = await api.createWorkflow(name.trim())
-    window.location.hash = `#/w/${workflow.id}`
+    setError(null)
+    try {
+      const { workflow } = await api.createWorkflow(name.trim())
+      window.location.hash = `#/w/${workflow.id}`
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const duplicate = async (wf: Workflow) => {
@@ -124,7 +141,13 @@ export function Workflows() {
 
   const toggle = async (wf: Workflow) => {
     setWorkflows((list) => list?.map((w) => (w.id === wf.id ? { ...w, enabled: !w.enabled } : w)) ?? null)
-    await api.setEnabled(wf.id, !wf.enabled)
+    setError(null)
+    try {
+      await api.setEnabled(wf.id, !wf.enabled)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+    // Also after a failure: the switch then goes back to how it really is.
     load()
   }
 
@@ -197,7 +220,7 @@ export function Workflows() {
             }
           />
 
-          {error && <div className="issue">{error}</div>}
+          {(error ?? loadError) && <div className="issue">{error ?? loadError}</div>}
           {notice && <div className="notice">{notice}</div>}
 
           {workflows && (

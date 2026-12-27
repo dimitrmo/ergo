@@ -47,6 +47,11 @@ impl Parser for JsonParser {
 /// repeated elements become arrays. An element with only text becomes a string.
 pub struct XmlParser;
 
+/// Elements may nest this deep. Real feeds stay far below it; without a limit
+/// a document of nothing but opening tags would overflow the stack, and with
+/// it end ergo, once its JSON is copied or written.
+const MAX_XML_DEPTH: usize = 100;
+
 struct Frame {
     name: String,
     attrs: Map<String, Value>,
@@ -124,6 +129,12 @@ impl Parser for XmlParser {
                 .map_err(|e| err(&reader, e.to_string()))?;
             match event {
                 Event::Start(e) => {
+                    if stack.len() == MAX_XML_DEPTH {
+                        return Err(err(
+                            &reader,
+                            format!("elements are nested more than {MAX_XML_DEPTH} deep"),
+                        ));
+                    }
                     let frame = start_frame(&e).map_err(|m| err(&reader, m))?;
                     stack.push(frame);
                 }

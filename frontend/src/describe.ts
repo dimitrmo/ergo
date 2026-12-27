@@ -80,7 +80,10 @@ const OP_WORDS: Record<string, string> = {
   not_exists: 'is not set',
 }
 
+// Steps made through the API or an import can hold any JSON, so nothing here
+// may assume the shape the editor writes.
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+const objects = <T,>(v: unknown): T[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
 
 /** An If or Filter rule: a value test, or (If only) the time, day or sun. */
 export type Rule = {
@@ -119,7 +122,7 @@ function describeRule(r: Rule): string {
       return after ? `after ${after}` : before ? `before ${before}` : 'at a time'
     }
     case 'weekday':
-      return describeDays(r.days ?? [])
+      return describeDays(Array.isArray(r.days) ? r.days : [])
     case 'sun':
       return SUN_WORDS[r.sun ?? 'down'] ?? 'the sun'
     default: {
@@ -135,7 +138,7 @@ function describeCondition(config: Record<string, unknown>): string {
   const short = (t: string) => (t.length > 44 ? `${t.slice(0, 44)}…` : t)
   if (config.mode === 'expression') return str(config.expression) ? short(str(config.expression)) : 'a condition holds'
   if (config.mode === 'jsonata') return str(config.jsonata) ? short(str(config.jsonata)) : 'a condition holds'
-  const rules = Array.isArray(config.rules) ? (config.rules as Rule[]) : []
+  const rules = objects<Rule>(config.rules)
   const r = rules.find((x) => (x.kind && x.kind !== 'value') || str(x.field))
   if (!r) return 'a condition holds'
   const more = rules.length > 1 ? ` (${config.match === 'any' ? 'or' : 'and'} ${rules.length - 1} more)` : ''
@@ -164,7 +167,8 @@ export function actionWords(action: string): string {
 }
 
 /** The sentence shown on a node. */
-export function describeNode(type: string, config: Record<string, unknown>, entities: Entity[]): string {
+export function describeNode(type: string, settings: Record<string, unknown> | null, entities: Entity[]): string {
+  const config = settings ?? {}
   switch (type) {
     case 'trigger.state': {
       const id = str(config.entity_id)
@@ -243,7 +247,9 @@ export function describeNode(type: string, config: Record<string, unknown>, enti
     }
     case 'data.map': {
       if (config.mode === 'jsonata') return str(config.expression) ? 'Reshape it with JSONata' : 'Choose how to reshape it'
-      const names = (Array.isArray(config.fields) ? (config.fields as { name?: string }[]) : []).map((f) => str(f.name)).filter(Boolean)
+      const names = objects<{ name?: string }>(config.fields)
+        .map((f) => str(f.name))
+        .filter(Boolean)
       if (!names.length) return 'Choose the fields to keep'
       return `Keep ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
     }

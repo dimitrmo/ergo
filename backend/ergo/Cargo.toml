@@ -15,6 +15,7 @@ croner = "5.1.0"
 ergo-core = { version = "0.0.49", path = "../ergo-core" }
 ergo-nodes = { version = "0.0.49", path = "../ergo-nodes" }
 futures-util = "0.3.34"
+percent-encoding = "2.3.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 rumqttc = { version = "0.25.1", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -31,4 +32,7 @@ url = "2.5.8"
 uuid = { version = "1.26.1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+tokio = { version = "1.53.1", features = ["test-util"] }
+bytes = "1.12.1"
+wiremock = "0.6.5"
 tower = { version = "0.5.3", features = ["util"] }

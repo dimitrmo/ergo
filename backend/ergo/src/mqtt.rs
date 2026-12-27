@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use ergo_nodes::{MqttPublisher, filter_covers, topic_matches, valid_topic_filter};
+use percent_encoding::percent_decode_str;
 use rumqttc::{AsyncClient, ConnectionError, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use serde_json::Value;
@@ -169,20 +170,28 @@ impl Broker {
                 u.scheme()
             );
         }
+        // `url` keeps these percent-encoded, the only way to write a password
+        // with an `@` or a `/` in a URL.
+        let decoded = |s: &str| percent_decode_str(s).decode_utf8_lossy().into_owned();
         Ok(Self {
             host: u.host_str().context("MQTT URL has no host")?.to_string(),
             port: u.port().unwrap_or(1883),
-            username: Some(u.username())
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            password: u.password().map(str::to_string),
+            username: Some(u.username()).filter(|s| !s.is_empty()).map(decoded),
+            password: u.password().map(decoded),
         })
     }
 
     /// Asks the Supervisor for the MQTT service (e.g. the Mosquitto add-on).
     pub async fn discover(supervisor_token: &str) -> Result<Option<Self>> {
+        Self::discover_at("http://supervisor", supervisor_token).await
+    }
+
+    pub(crate) async fn discover_at(
+        supervisor: &str,
+        supervisor_token: &str,
+    ) -> Result<Option<Self>> {
         let res = reqwest::Client::new()
-            .get("http://supervisor/services/mqtt")
+            .get(format!("{supervisor}/services/mqtt"))
             .bearer_auth(supervisor_token)
             .timeout(Duration::from_secs(10))
             .send()
@@ -203,7 +212,10 @@ impl Broker {
         }
         Ok(Some(Self {
             host: host.to_string(),
-            port: d["port"].as_u64().unwrap_or(1883) as u16,
+            port: d["port"]
+                .as_u64()
+                .and_then(|p| p.try_into().ok())
+                .unwrap_or(1883),
             username: d["username"].as_str().map(str::to_string),
             password: d["password"].as_str().map(str::to_string),
         }))

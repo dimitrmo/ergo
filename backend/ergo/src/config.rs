@@ -123,6 +123,9 @@ impl MqttSetting {
     }
 }
 
+/// An exabyte; in bytes it still fits a u64.
+const MAX_TEMP_SPACE_MB: u64 = 1 << 40;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub addon: bool,
@@ -153,7 +156,14 @@ impl Config {
         });
         let opts: AddonOptions = std::fs::read_to_string(data_dir.join("options.json"))
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| {
+                serde_json::from_str(&s)
+                    // The log isn't set up yet: its level is one of these options.
+                    .inspect_err(|e| {
+                        eprintln!("ergo: using the defaults; can't read options.json: {e}")
+                    })
+                    .ok()
+            })
             .unwrap_or_default();
 
         Self {
@@ -185,12 +195,13 @@ impl Config {
             max_concurrent_runs: cli
                 .max_concurrent_runs
                 .or(opts.max_concurrent_runs)
-                .unwrap_or(20),
+                .unwrap_or(20)
+                .clamp(1, 10_000),
             temp_space_mb: cli
                 .temp_space_mb
                 .or(opts.temp_space_mb)
                 .unwrap_or(2048)
-                .max(1),
+                .clamp(1, MAX_TEMP_SPACE_MB),
             run_retention_days: cli
                 .run_retention_days
                 .or(opts.run_retention_days)

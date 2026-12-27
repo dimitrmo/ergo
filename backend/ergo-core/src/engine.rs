@@ -5,6 +5,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -98,6 +99,23 @@ pub fn cap_for_storage(value: Value) -> Value {
         cut -= 1;
     }
     json!({ "truncated": true, "size": text.len(), "preview": &text[..cut] })
+}
+
+const CRASHED: &str = "crashed, which is a bug in ergo; its log has the details";
+
+/// Awaits `fut`, or gives None if it panics: a bug in one step (or a library
+/// it uses) must not leave its workflow marked as running for ever.
+async fn catch_panic<T>(fut: impl Future<Output = T>) -> Option<T> {
+    let mut fut = std::pin::pin!(fut);
+    std::future::poll_fn(|cx| {
+        // Nothing the future held is used after a panic, only dropped.
+        let poll = std::panic::AssertUnwindSafe(|| fut.as_mut().poll(cx));
+        match std::panic::catch_unwind(poll) {
+            Ok(poll) => poll.map(Some),
+            Err(_) => Poll::Ready(None),
+        }
+    })
+    .await
 }
 
 /// Where runs are recorded; the binary implements it with SQLite.
@@ -214,7 +232,10 @@ impl Engine {
         let run_id = run.id.clone();
         let engine = self.clone();
         tokio::spawn(async move {
-            let (status, error) = engine.execute(&run, &req).await;
+            // Whatever happens in a run, it ends and frees its workflow.
+            let (status, error) = catch_panic(engine.execute(&run, &req))
+                .await
+                .unwrap_or_else(|| (RunStatus::Failed, Some(format!("the run {CRASHED}"))));
             engine.cleanup_temp(&run.id);
             engine.sink.run_finished(&run.id, status, error.as_deref());
             engine.running.lock().unwrap().remove(&key);
@@ -304,8 +325,13 @@ impl Engine {
             let result = match &config {
                 Ok(cfg) => {
                     let limit = exec.time_limit(cfg).unwrap_or(self.node_timeout);
-                    match tokio::time::timeout(limit, exec.run(cfg, &branch.input, &ctx)).await {
-                        Ok(r) => r,
+                    let step = catch_panic(exec.run(cfg, &branch.input, &ctx));
+                    match tokio::time::timeout(limit, step).await {
+                        Ok(Some(r)) => r,
+                        Ok(None) => Err(NodeError::new(
+                            ErrorKind::Other,
+                            format!("the step {CRASHED}"),
+                        )),
                         Err(_) => Err(NodeError::new(
                             ErrorKind::Timeout,
                             format!("timed out after {} s", limit.as_secs()),

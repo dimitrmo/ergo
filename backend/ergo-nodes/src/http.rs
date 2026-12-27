@@ -198,6 +198,9 @@ fn too_large(url: &str, max: usize) -> NodeError {
     .details(json!({ "url": shown(url), "limit_bytes": max }))
 }
 
+/// How much of an error page goes into the error's details.
+const ERROR_PREVIEW: usize = 2048;
+
 /// `[{ key, value }]` lists from the editor.
 fn pairs(v: &Value) -> Vec<(String, String)> {
     v.as_array()
@@ -345,6 +348,14 @@ impl NodeExecutor for HttpDownload {
         let streamed: Result<(), NodeError> = async {
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.map_err(stream_error)?;
+                if !status.is_success() {
+                    // Of an error page only the start is kept.
+                    buf.extend_from_slice(&chunk[..chunk.len().min(ERROR_PREVIEW)]);
+                    if buf.len() >= ERROR_PREVIEW {
+                        break;
+                    }
+                    continue;
+                }
                 size += chunk.len();
                 if size > max {
                     return Err(too_large(&final_url, max));
@@ -355,7 +366,7 @@ impl NodeExecutor for HttpDownload {
                         on_disk += chunk.len() as u64;
                         f.write_all(&chunk).await.map_err(io_error)?;
                     }
-                    None if buf.len() + chunk.len() > INLINE_LIMIT && status.is_success() => {
+                    None if buf.len() + chunk.len() > INLINE_LIMIT => {
                         // Too big to keep inline: move what we have to a temp file.
                         let dir = ctx.temp_dir.ok_or_else(|| {
                             NodeError::new(ErrorKind::Other, "no temp folder for large downloads")
@@ -396,7 +407,7 @@ impl NodeExecutor for HttpDownload {
         }
 
         if !status.is_success() {
-            let preview = String::from_utf8_lossy(&buf[..buf.len().min(2048)]).to_string();
+            let preview = String::from_utf8_lossy(&buf[..buf.len().min(ERROR_PREVIEW)]).to_string();
             return Err(
                 NodeError::new(ErrorKind::HttpStatus, format!("{status}")).details(json!({
                     "status": status.as_u16(),
