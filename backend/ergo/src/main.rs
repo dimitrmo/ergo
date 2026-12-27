@@ -32,6 +32,8 @@ const TEMP_KEEP_FREE: u64 = 256 * 1024 * 1024;
 async fn main() -> Result<()> {
     // reqwest is built with `rustls-no-provider` (ergo-nodes picks ring for its
     // own client), so every other client needs ring as the process default.
+    // Deprecated by rustls, but kept on purpose: see `tls_config` in ergo-nodes.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
     let cfg = Config::resolve(&cli);
