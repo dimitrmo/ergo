@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.50
+
+### Changed
+
+- Measure test coverage in CI and show it in the README
+- Don't lose edits in the editor, and show failures instead of hiding them
+- Keep ergo running through crashing steps, hostile data and odd settings
+
 ## 0.0.49
 
 ### Changed
