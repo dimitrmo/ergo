@@ -309,11 +309,11 @@ fn pause(config: &Value, amount_key: &str) -> Result<Duration, String> {
         "hours" => amount * 3600.0,
         _ => amount * 60.0,
     };
-    let d = Duration::from_secs_f64(seconds);
-    if d > MAX_PAUSE {
+    // Compared as numbers: a Duration can't hold every number, and panics.
+    if seconds > MAX_PAUSE.as_secs_f64() {
         return Err("A pause can be at most 24 hours".into());
     }
-    Ok(d)
+    Ok(Duration::from_secs_f64(seconds))
 }
 
 /// Templated amounts are only known when the step runs.

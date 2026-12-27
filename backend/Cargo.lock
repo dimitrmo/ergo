@@ -783,6 +783,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "bytes",
  "chrono",
  "chrono-tz",
  "clap",
@@ -790,6 +791,7 @@ dependencies = [
  "ergo-core",
  "ergo-nodes",
  "futures-util",
+ "percent-encoding",
  "reqwest",
  "rumqttc",
  "rusqlite",
@@ -805,6 +807,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

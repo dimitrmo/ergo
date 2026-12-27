@@ -15,6 +15,8 @@ mod text;
 
 #[cfg(test)]
 mod pipeline_tests;
+#[cfg(test)]
+mod robustness_tests;
 
 pub use data::{DataFilter, DataMap};
 pub use flow::{FlowDelay, FlowIf, FlowWait};

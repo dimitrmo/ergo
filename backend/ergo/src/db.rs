@@ -490,9 +490,12 @@ impl Db {
 
     /// Deletes runs past the retention window or count. Returns how many.
     pub fn prune_runs(&self, days: u32, max: u32) -> Result<usize> {
-        let cutoff = (Utc::now() - Duration::days(days as i64)).to_rfc3339();
         let conn = self.conn.lock().unwrap();
-        let mut n = conn.execute("DELETE FROM runs WHERE started_at < ?1", [cutoff])?;
+        let mut n = 0;
+        // More days than the calendar goes back: nothing is that old.
+        if let Some(cutoff) = Utc::now().checked_sub_signed(Duration::days(days as i64)) {
+            n += conn.execute("DELETE FROM runs WHERE started_at < ?1", [ts(&cutoff)])?;
+        }
         n += conn.execute(
             "DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY started_at DESC LIMIT ?1)",
             [max],

@@ -327,3 +327,212 @@ async fn an_unfinished_step_fails_without_running() {
     assert_eq!(err.message, "this step isn't finished: Message is required");
     assert!(nodes[2].logs.is_empty(), "it never ran");
 }
+
+/// Panics when it runs, like a bug in a step or a library it uses.
+struct Crash;
+
+#[async_trait]
+impl NodeExecutor for Crash {
+    fn schema(&self) -> NodeSchema {
+        NodeSchema::new("test.crash", NodeKind::Action, "Crash")
+    }
+    async fn run(&self, _: &Value, _: &Value, _: &RunCtx<'_>) -> Result<NodeOutput, NodeError> {
+        panic!("a bug in a step")
+    }
+}
+
+async fn wait_for_runs(sink: &Recorder, n: usize) {
+    for _ in 0..300 {
+        if sink.finished.lock().unwrap().len() >= n {
+            // The workflow is free again a moment after its run is recorded.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the run never finished");
+}
+
+#[tokio::test]
+async fn a_step_that_panics_fails_its_run_and_the_workflow_can_run_again() {
+    let mut r = (*registry()).clone();
+    r.register(Crash);
+    let g = Arc::new(graph(json!({
+        "nodes": [ { "id": "t", "type": "test.trigger" }, { "id": "x", "type": "test.crash" } ],
+        "edges": [ { "from": "t", "to": "x" } ]
+    })));
+    let sink = Arc::new(Recorder::default());
+    // One slot, so a crash that kept it would block the second run too.
+    let engine = Engine::new(Arc::new(r), sink.clone(), 1, Duration::from_secs(1));
+    let start = || {
+        engine.start(RunRequest {
+            workflow_id: "wf".into(),
+            version: 1,
+            graph: g.clone(),
+            trigger_node: "t".into(),
+            trigger: json!({}),
+        })
+    };
+    for n in 1..=2 {
+        assert!(matches!(start(), StartOutcome::Started { .. }), "run {n}");
+        wait_for_runs(&sink, n).await;
+    }
+    for (status, error) in sink.finished.lock().unwrap().iter() {
+        assert_eq!(*status, RunStatus::Failed);
+        assert!(error.as_deref().unwrap().contains("crashed"), "{error:?}");
+    }
+}
+
+fn request(g: Graph, version: i64) -> RunRequest {
+    RunRequest {
+        workflow_id: "wf".into(),
+        version,
+        graph: Arc::new(g),
+        trigger_node: "t".into(),
+        trigger: json!({}),
+    }
+}
+
+/// Runs `g` to its end and gives how it ended.
+async fn ending(g: Graph) -> (RunStatus, String) {
+    let sink = Arc::new(Recorder::default());
+    let engine = Engine::new(registry(), sink.clone(), 4, Duration::from_secs(5));
+    engine.start(request(g, 1));
+    wait_for_runs(&sink, 1).await;
+    let (status, error) = sink.finished.lock().unwrap()[0].clone();
+    (status, error.unwrap_or_default())
+}
+
+/// Every step leads to the next one twice, so the work doubles at each: ten
+/// small steps are a thousand runs of the last one, and forty would never end.
+#[tokio::test]
+async fn a_run_that_keeps_branching_is_stopped() {
+    let mut nodes = vec![json!({ "id": "t", "type": "test.trigger" })];
+    let mut edges = vec![];
+    let mut last = "t".to_string();
+    for i in 0..40 {
+        let id = format!("n{i}");
+        nodes.push(json!({ "id": id, "type": "test.echo", "config": { "msg": "x" } }));
+        edges.push(json!({ "from": last, "to": id }));
+        edges.push(json!({ "from": last, "to": id }));
+        last = id;
+    }
+    let (status, error) = ending(graph(json!({ "nodes": nodes, "edges": edges }))).await;
+    assert_eq!(status, RunStatus::Failed);
+    assert!(error.contains("stopped after"), "{error}");
+}
+
+#[tokio::test]
+async fn a_graph_with_holes_fails_its_run() {
+    let missing = json!({ "nodes": [{ "id": "t", "type": "test.trigger" }],
+                          "edges": [{ "from": "t", "to": "gone" }] });
+    let (status, error) = ending(graph(missing)).await;
+    assert_eq!(
+        (status, error.as_str()),
+        (RunStatus::Failed, "missing node gone")
+    );
+    let unknown = json!({ "nodes": [{ "id": "t", "type": "test.nope" }] });
+    let (status, error) = ending(graph(unknown)).await;
+    assert_eq!(status, RunStatus::Failed);
+    assert!(error.contains("test.nope"), "{error}");
+}
+
+#[tokio::test]
+async fn runs_beyond_the_limit_are_skipped_and_leave_their_workflow_free() {
+    let sink = Arc::new(Recorder::default());
+    let engine = Engine::new(registry(), sink.clone(), 1, Duration::from_secs(5));
+    let slow = graph(json!({
+        "nodes": [{ "id": "t", "type": "test.trigger" },
+                  { "id": "a", "type": "test.echo", "config": { "msg": "x", "sleep_ms": 100 } }],
+        "edges": [{ "from": "t", "to": "a" }]
+    }));
+    engine.start(request(slow, 1));
+    // Another workflow (a draft counts as one) finds every slot taken.
+    let outcome = engine.start(request(chain(), 0));
+    assert!(
+        matches!(outcome, StartOutcome::Skipped { ref reason, .. } if reason.contains("too many")),
+        "{outcome:?}"
+    );
+    assert_eq!(sink.skipped.lock().unwrap().len(), 1);
+    wait_for_runs(&sink, 1).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(matches!(
+        engine.start(request(chain(), 0)),
+        StartOutcome::Started { .. }
+    ));
+}
+
+#[tokio::test]
+async fn temp_files_go_when_ergo_starts_and_when_their_run_ends() {
+    /// Leaves a file behind, like a large download does.
+    struct Leaves;
+    #[async_trait]
+    impl NodeExecutor for Leaves {
+        fn schema(&self) -> NodeSchema {
+            NodeSchema::new("test.leaves", NodeKind::Trigger, "Leaves")
+        }
+        async fn run(
+            &self,
+            _: &Value,
+            _: &Value,
+            ctx: &RunCtx<'_>,
+        ) -> Result<NodeOutput, NodeError> {
+            let name = format!("{}-x.download", ctx.run_id);
+            std::fs::write(ctx.temp_dir.unwrap().join(name), "x").unwrap();
+            ctx.temp_space.unwrap().reserve(ctx.run_id, 1).unwrap();
+            Ok(NodeOutput::out(json!({})))
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("ergo-engine-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("stale.download"), "x").unwrap();
+    let mut r = Registry::default();
+    r.register(Leaves);
+    let sink = Arc::new(Recorder::default());
+    let engine = Engine::new(Arc::new(r), sink.clone(), 1, Duration::from_secs(5))
+        .with_temp_space(TempSpace::new(dir.clone(), 10, 0));
+    assert!(!dir.join("stale.download").exists());
+    std::fs::write(dir.join("someone-elses"), "x").unwrap();
+    let g = graph(json!({ "nodes": [{ "id": "t", "type": "test.leaves" }] }));
+    engine.start(request(g, 1));
+    wait_for_runs(&sink, 1).await;
+    assert_eq!(sink.finished.lock().unwrap()[0].0, RunStatus::Success);
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+    assert_eq!(left.len(), 1, "only the other file: {left:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn text_is_cut_between_characters() {
+    let v = cap_for_storage(json!("é💡".repeat(MAX_STORED_BYTES)));
+    assert!(v.to_string().len() < MAX_STORED_BYTES * 3);
+}
+
+#[test]
+fn shapes_no_editor_draws_are_reported() {
+    let bad = graph(json!({
+        "nodes": [
+            { "id": "t", "type": "test.trigger" },
+            { "id": "a", "type": "test.echo", "config": { "msg": "x" } },
+            { "id": "a", "type": "test.echo", "config": { "msg": "x" } }
+        ],
+        "edges": [
+            { "from": "t", "to": "nowhere" },
+            { "from": "t", "fromPort": "sideways", "to": "a" },
+            { "from": "a", "to": "a" }
+        ]
+    }));
+    let issues = validate(&bad, &registry());
+    for want in [
+        "duplicate node id",
+        "missing node",
+        "unknown port `sideways`",
+        "contains a loop",
+    ] {
+        assert!(
+            issues.iter().any(|i| i.message.contains(want)),
+            "{want}: {issues:?}"
+        );
+    }
+    assert!(blocks_test_run(&issues) && has_errors(&issues));
+}
