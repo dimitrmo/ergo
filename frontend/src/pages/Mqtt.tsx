@@ -47,6 +47,8 @@ export function Mqtt() {
   const [direction, setDirection] = useState<Direction>('all')
   const [selected, setSelected] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** Of loading messages; goes away when the next try works. */
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [sending, setSending] = useState(false)
@@ -55,19 +57,27 @@ export function Mqtt() {
   // Polls for new messages; this also keeps the backend's watch alive.
   useEffect(() => {
     const stop = new AbortController()
+    // One at a time: two would both bring the same messages.
+    let loading = false
     const load = async () => {
+      if (loading) return
+      loading = true
       try {
-        const r = await api.mqttMessages(seq.current)
-        if (stop.signal.aborted) return
+        let r = await api.mqttMessages(seq.current)
         // A lower seq means ergo restarted; start over.
         const reset = r.seq < seq.current
+        if (reset) r = await api.mqttMessages(0)
+        if (stop.signal.aborted) return
+        setLoadError(null)
         seq.current = r.seq
         setState(r)
         if (reset || r.messages.length) {
           setMessages((m) => (reset ? r.messages : [...m, ...r.messages]).slice(-KEEP))
         }
       } catch (e) {
-        if (!stop.signal.aborted) setError(e instanceof Error ? e.message : String(e))
+        if (!stop.signal.aborted) setLoadError(e instanceof Error ? e.message : String(e))
+      } finally {
+        loading = false
       }
     }
     load()
@@ -196,7 +206,7 @@ export function Mqtt() {
               </>
             }
           />
-          {error && <div className="issue">{error}</div>}
+          {(error ?? loadError) && <div className="issue">{error ?? loadError}</div>}
 
           {draft && (
             <form

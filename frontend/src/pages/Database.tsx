@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type DbPage, type DbTable } from '../api.ts'
 import { Icon } from '../components/Icon.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
@@ -51,6 +51,7 @@ export function Database() {
   const [pageSize, setPageSize] = useState(50)
   const [row, setRow] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [tablesError, setTablesError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   const loadTables = useCallback(async () => {
@@ -60,21 +61,28 @@ export function Database() {
       setDbPath(r.path)
       setRetention(r.retention)
       setTable((t) => t ?? r.tables.find((x) => x.name === 'workflows')?.name ?? r.tables[0]?.name ?? null)
+      setTablesError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setTablesError(e instanceof Error ? e.message : String(e))
     }
   }, [])
 
+  // Answers can overtake each other; only the newest request may show.
+  const newest = useRef(0)
   const loadRows = useCallback(async () => {
     if (!table) return
+    const mine = ++newest.current
+    const current = () => mine === newest.current
     setLoading(true)
     try {
-      setPage(await api.dbRows(table, offset, pageSize))
+      const page = await api.dbRows(table, offset, pageSize)
+      if (!current()) return
+      setPage(page)
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (current()) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [table, offset, pageSize])
 
@@ -140,7 +148,7 @@ export function Database() {
             </>
           }
         />
-        {error && <div className="issue">{error}</div>}
+        {(error ?? tablesError) && <div className="issue">{error ?? tablesError}</div>}
 
         <div className={`db-body${selected ? ' with-row' : ''}`}>
           <nav className="surface db-tables" aria-label="Tables">

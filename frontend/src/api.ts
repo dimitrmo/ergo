@@ -265,11 +265,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = await res.json().catch(() => ({}))
+  // Not JSON: a page from something in front of ergo, such as Home Assistant's
+  // proxy while the add-on is stopped.
+  const data = await res.json().catch(() => undefined)
   // /ready answers 503 with a full body when degraded; that's data, not an error.
-  if (!res.ok && !(path === 'ready' && res.status === 503)) {
-    throw new ApiError(res.status, data.error ?? res.statusText, data.issues ?? [])
+  if (!res.ok && !(path === 'ready' && res.status === 503 && data)) {
+    throw new ApiError(res.status, data?.error ?? (res.statusText || `ergo can't be reached (HTTP ${res.status})`), data?.issues ?? [])
   }
+  if (data === undefined) throw new ApiError(res.status, "That answer didn't come from ergo. Reload the page and try again.")
   return data as T
 }
 

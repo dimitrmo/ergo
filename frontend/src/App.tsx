@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 import { StatusBar } from './components/StatusBar.tsx'
 import { ReadyContext, useReady } from './hooks.ts'
 import { Database } from './pages/Database.tsx'
@@ -27,20 +28,23 @@ export default function App() {
   return (
     <ReadyContext.Provider value={ready}>
       <div className="shell">
-        {editing ? (
-          <Editor key={editing[1]} id={editing[1]} />
-        ) : route === '/data' ? (
-          <Database />
-        ) : route === '/mqtt' && mqtt ? (
-          <Mqtt />
-        ) : route === '/mqtt' && ready === null ? (
-          // Unknown yet whether MQTT is on: wait rather than flash another page.
-          <main className="page" />
-        ) : route === '/status' ? (
-          <Status ready={ready} />
-        ) : (
-          <Workflows />
-        )}
+        {/* Keyed, so another page starts afresh after one that broke. */}
+        <ErrorBoundary key={route}>
+          {editing ? (
+            <Editor key={editing[1]} id={editing[1]} />
+          ) : route === '/data' ? (
+            <Database />
+          ) : route === '/mqtt' && mqtt ? (
+            <Mqtt />
+          ) : route === '/mqtt' && ready === null ? (
+            // Unknown yet whether MQTT is on: wait rather than flash another page.
+            <main className="page" />
+          ) : route === '/status' ? (
+            <Status ready={ready} />
+          ) : (
+            <Workflows />
+          )}
+        </ErrorBoundary>
         <StatusBar ready={ready} />
       </div>
     </ReadyContext.Provider>

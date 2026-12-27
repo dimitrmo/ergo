@@ -33,8 +33,23 @@ let schemasCache: Promise<NodeSchema[]> | null = null
 export function useSchemas(): Map<string, NodeSchema> {
   const [schemas, setSchemas] = useState<Map<string, NodeSchema>>(new Map())
   useEffect(() => {
-    schemasCache ??= api.nodes()
-    schemasCache.then((list) => setSchemas(new Map(list.map((s) => [s.type, s]))))
+    let alive = true
+    let retry: ReturnType<typeof setTimeout>
+    const load = () => {
+      schemasCache ??= api.nodes()
+      schemasCache
+        .then((list) => alive && setSchemas(new Map(list.map((s) => [s.type, s]))))
+        .catch(() => {
+          // Don't keep a failure for good: the editor can't work without these.
+          schemasCache = null
+          if (alive) retry = setTimeout(load, 3000)
+        })
+    }
+    load()
+    return () => {
+      alive = false
+      clearTimeout(retry)
+    }
   }, [])
   return schemas
 }
